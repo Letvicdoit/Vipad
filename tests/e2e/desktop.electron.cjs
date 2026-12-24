@@ -87,5 +87,25 @@ const { chromium } = require('playwright');
   console.log(JSON.stringify({ ok: true, title: await win.title(), page: win.url().replace(/.*\//, '') }));
   await browser.close().catch(() => {});
   child.kill();
+  // double-clicking a file while Vipad is closed: the app must start with that file open
+  const coldPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'vipad-')), 'Cold start.vipad');
+  fs.copyFileSync(path.join(__dirname, '..', 'fixtures', 'tone.vipad'), coldPath);
+  const cold = spawn(exe, ['--no-sandbox', `--remote-debugging-port=${port + 500}`, `--user-data-dir=${fs.mkdtempSync(path.join(os.tmpdir(), 'vipad-profile-'))}`, coldPath], { stdio: 'ignore' });
+  try {
+    let page;
+    for (let i = 0; i < 60 && !page; i++) {
+      try {
+        const b = await chromium.connectOverCDP(`http://127.0.0.1:${port + 500}`);
+        page = b.contexts().flatMap((c) => c.pages()).find((p) => p.url().includes('app.html'));
+        if (!page) await b.close();
+      } catch { /* not started yet */ }
+      if (!page) await new Promise((r) => setTimeout(r, 500));
+    }
+    if (!page) throw new Error('desktop app did not start with a file');
+    await page.waitForFunction(() => document.querySelector('.doc-tab.on')?.textContent?.includes('Fixture tone'), null, { timeout: 15000, polling: 200 });
+    console.log('cold start: file opened');
+  } finally {
+    cold.kill();
+  }
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

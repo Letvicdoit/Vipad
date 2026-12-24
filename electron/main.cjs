@@ -26,6 +26,8 @@ const AUDIO_EXTS = ['wav', 'mp3', 'ogg', 'oga', 'flac', 'm4a', 'aac', 'opus', 'w
 /** Paths the user chose or opened: the only places Save may write without asking again. */
 const writable = new Set();
 let pendingOpen = [];
+/** True once the page has asked for waiting files. Anything sent earlier would be lost. */
+let pageReady = false;
 const filesFromArgv = (argv) => argv.slice(1).filter((a) => !a.startsWith('-') && OPENABLE.test(a) && fs.existsSync(a));
 function readForRenderer(p) {
   const data = fs.readFileSync(p);
@@ -38,7 +40,7 @@ function openPaths(paths) {
     try { files.push(readForRenderer(p)); } catch { /* unreadable: skip */ }
   }
   if (!files.length) return;
-  if (win && !win.webContents.isLoading()) win.webContents.send('vipad:open-files', files);
+  if (win && pageReady) win.webContents.send('vipad:open-files', files);
   else pendingOpen.push(...files);
 }
 // macOS: double-click / drag onto the dock icon (may arrive before the window exists)
@@ -55,6 +57,7 @@ function writeSafely(target, data) {
 }
 function setupFileIpc() {
   ipcMain.handle('vipad:file-pending', () => {
+    pageReady = true;
     const list = pendingOpen;
     pendingOpen = [];
     return list;
@@ -159,6 +162,8 @@ function createWindow() {
     },
   });
   win.once('ready-to-show', () => win.show());
+  pageReady = false;
+  win.webContents.on('did-navigate', () => (pageReady = false)); // a reload starts over
   // files passed on the command line (Windows/Linux "Open with…", double-click)
   openPaths(filesFromArgv(process.argv));
   const startAction = actionFromArgv(process.argv);
@@ -178,7 +183,10 @@ function createWindow() {
       e.preventDefault();
     }
   });
-  win.on('closed', () => (win = null));
+  win.on('closed', () => {
+    win = null;
+    pageReady = false;
+  });
 }
 
 /** Create a desktop shortcut for the installed app. */

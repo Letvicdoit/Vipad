@@ -148,7 +148,7 @@ body { background: var(--bg); }
 .play-btn:hover:not(:disabled) { box-shadow: 0 0 0 5px var(--lime-a20), 0 0 30px var(--lime-glow); }
 .play-btn:active:not(:disabled) { transform: scale(.94); }
 .play-btn:disabled { opacity: .35; box-shadow: none; cursor: not-allowed; }
-.rec-btn { width: 36px; height: 36px; border-radius: 50%; border: 2px solid var(--rec); background: transparent; color: var(--rec); display: grid; place-items: center; cursor: pointer; }
+.rec-btn { width: 40px; height: 40px; flex: none; border-radius: 50%; border: 2px solid var(--rec); background: transparent; color: var(--rec); display: grid; place-items: center; cursor: pointer; }
 .rec-btn:hover { background: rgba(255, 59, 59, .12); }
 .tp-clock { gap: 8px; padding: 0 10px; border-left: 1px solid var(--border); border-right: 1px solid var(--border); }
 .clock { font-family: var(--font-mono); font-size: 24px; color: var(--lime); font-variant-numeric: tabular-nums; letter-spacing: -.02em; min-width: 132px; }

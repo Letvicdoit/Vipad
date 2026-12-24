@@ -85,6 +85,16 @@ test.describe('live recording (in the editor)', () => {
     expect(await page.locator('.doc-tab').count()).toBe(1);
   });
 
+  test('the record button beside Play starts a take, and comes back after Stop', async ({ page }) => {
+    await page.getByTestId('tp-record').click();
+    await expect(page.getByTestId('live-recording')).toBeVisible();
+    await expect(page.getByTestId('tp-record')).toHaveCount(0);
+    await page.waitForTimeout(800);
+    await page.getByTestId('tp-stop').click();
+    await expect(page.getByTestId('tp-record')).toBeVisible();
+    await expect.poll(async () => (await docInfo(page))?.length ?? 0).toBeGreaterThan(0);
+  });
+
   test('discarding a short take closes its empty tab', async ({ page }) => {
     await page.getByTestId('empty-record').click();
     await page.waitForTimeout(500);

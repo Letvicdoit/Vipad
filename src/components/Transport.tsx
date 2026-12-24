@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Play, Pause, Square, SkipBack, SkipForward, Repeat, ZoomIn, ZoomOut, Maximize2, Volume2, Gauge } from 'lucide-react';
+import { Mic, Play, Pause, Square, SkipBack, SkipForward, Repeat, ZoomIn, ZoomOut, Maximize2, Volume2, Gauge } from 'lucide-react';
 import { useEditor, Doc } from '../store/editor';
 import { player } from '../audio/player';
 import { length } from '../audio/buffer';
@@ -126,6 +126,11 @@ export function Transport() {
         <button className="icon-btn" title="Go to start (Home)" aria-label="Go to start" disabled={disabled} onClick={toStart}>
           <SkipBack size={18} />
         </button>
+        {!recording && (
+          <button className="rec-btn" title="Record (R)" aria-label="Start recording" onClick={() => void rec.start('auto')} data-testid="tp-record">
+            <Mic size={18} />
+          </button>
+        )}
         {recording ? (
           <button className="play-btn rec-pause" title="Pause / resume recording (P)" aria-label={rec.status === 'paused' ? 'Resume recording' : 'Pause recording'} onClick={rec.togglePause} data-testid="tp-rec-pause">
             {rec.status === 'paused' ? <Play size={22} fill="currentColor" /> : <Pause size={22} fill="currentColor" />}
