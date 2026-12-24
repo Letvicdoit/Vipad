@@ -10,6 +10,17 @@ export interface RecorderOptions {
   stream?: MediaStream;
 }
 
+const CLIP_LEVEL = 0.985;
+/** Samples inside runs of 3 or more at full scale: a single full-scale peak is harmless, a flat top is distortion. */
+export function countClipped(c: Float32Array): number {
+  let total = 0, run = 0;
+  for (let i = 0; i <= c.length; i++) {
+    if (i < c.length && Math.abs(c[i]) >= CLIP_LEVEL) run++;
+    else { if (run >= 3) total += run; run = 0; }
+  }
+  return total;
+}
+
 const WORKLET = `
 class VipadCapture extends AudioWorkletProcessor {
   constructor() { super(); this.on = true; this.port.onmessage = (e) => { if (e.data === 'stop') this.on = false; }; }
@@ -37,6 +48,10 @@ export class Recorder {
   private frames = 0;
   paused = false;
   peak = 0;
+  /** Samples kept so far, and how many of them were chopped flat because the input was too loud. */
+  private clippedFrames = 0;
+  /** When the input last overloaded (performance.now()), 0 = never in this take. */
+  overloadAt = 0;
   numCh: number = 2;
   /** Per-channel instantaneous input level (0..1) for meters. */
   levels: number[] = [0, 0];
@@ -61,6 +76,11 @@ export class Recorder {
 
   get sampleRate() {
     return this.ctx?.sampleRate ?? 48000;
+  }
+
+  /** Share of the take (0..1) that was recorded too loud. */
+  get overload() {
+    return this.frames ? Math.min(1, this.clippedFrames / this.frames) : 0;
   }
 
   get seconds() {
@@ -91,6 +111,8 @@ export class Recorder {
     this.chunks = [];
     this.drained = 0;
     this.frames = 0;
+    this.clippedFrames = 0;
+    this.overloadAt = 0;
     this.paused = false;
 
     this.deviceLabel = this.stream.getAudioTracks()[0]?.label ?? '';
@@ -109,6 +131,8 @@ export class Recorder {
         pk = Math.max(pk, l);
       }
       this.peak = Math.max(pk, this.peak * 0.9);
+      const flat = pk >= CLIP_LEVEL ? Math.max(...chs.map(countClipped)) : 0;
+      if (flat) this.overloadAt = performance.now();
       if (this.paused) return;
       if (this.gateDb !== null) {
         const len = chs[0]?.length ?? 0;
@@ -121,6 +145,7 @@ export class Recorder {
       for (let ch = 0; ch < this.numCh; ch++) frame.push(chs[Math.min(ch, chs.length - 1)]);
       this.chunks.push(frame);
       this.frames += frame[0].length;
+      this.clippedFrames += flat;
       this.accumulatePeaks(frame);
     };
 

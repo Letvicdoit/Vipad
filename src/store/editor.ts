@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import * as B from '../audio/buffer';
 import { AudioData, Range } from '../audio/buffer';
 import { History } from '../audio/history';
-import { EFFECTS_BY_ID, Params } from '../audio/effects';
+import { EFFECTS_BY_ID, defaultParams, Params } from '../audio/effects';
 import { runEffect } from '../audio/runEffect';
 import { player } from '../audio/player';
 import { decodeWav } from '../audio/wav';
@@ -44,6 +44,7 @@ export type DialogState =
   | { type: 'effect'; effectId: string }
   | { type: 'generate'; kind: 'tone' | 'noise' | 'silence' | 'dtmf' }
   | { type: 'export' }
+  | { type: 'saveAs' }
   | { type: 'record' }
   | { type: 'new' }
   | { type: 'shortcuts' }
@@ -101,6 +102,8 @@ interface EditorState {
   silence: () => void;
   insertAudio: (label: string, a: AudioData) => void;
   applyEffect: (effectId: string, params: Params) => Promise<void>;
+  /** One click: apply an effect with its default settings, no dialog. */
+  quickFix: (effectId: 'cleanVoice' | 'balance') => Promise<void>;
   convertDoc: (label: string, fn: (a: AudioData) => AudioData) => void;
   addMarker: () => void;
   ampZoom: number;
@@ -360,7 +363,7 @@ export const useEditor = create<EditorState>((set, get) => {
       set((s) => ({ busy: `Applying ${e.name}…`, lastParams: { ...s.lastParams, [effectId]: params } }));
       player.stop();
       try {
-        const processed = await runEffect(effectId, B.slice(d.audio, range), params, { profile: profile ? B.resample(B.matchChannels(profile, d.audio.channels.length), d.audio.sampleRate) : undefined });
+        const processed = await runEffect(effectId, B.slice(d.audio, range), params, { onProgress: (p) => set({ busy: `Applying ${e.name}… ${Math.round(p * 100)}%` }), profile: profile ? B.resample(B.matchChannels(profile, d.audio.channels.length), d.audio.sampleRate) : undefined });
         // doc may have changed meanwhile
         const cur = get().docs.find((x) => x.id === d.id);
         if (!cur || cur.version !== d.version) throw new Error('Document changed while processing');
@@ -383,6 +386,14 @@ export const useEditor = create<EditorState>((set, get) => {
       } finally {
         set({ busy: null });
       }
+    },
+
+    quickFix: (effectId) => {
+      const d = get().active();
+      const params = defaultParams(EFFECTS_BY_ID[effectId]);
+      // cleaning only a part must not make it louder or quieter than the audio around it
+      if (effectId === 'cleanVoice' && d?.selection) params.loudness = 'off';
+      return get().applyEffect(effectId, params);
     },
 
     convertDoc: (label, fn) => {

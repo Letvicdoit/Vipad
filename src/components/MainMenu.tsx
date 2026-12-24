@@ -9,7 +9,7 @@ import { EFFECTS, EFFECT_CATEGORIES } from '../audio/effects';
 import { length } from '../audio/buffer';
 import { modKey } from '../app/format';
 import { zoom } from './Transport';
-import { saveCurrent, saveAllAsProject, pickAndOpen, forgetLink } from '../app/files';
+import { saveCurrent, saveAs, saveAllAsProject, pickAndOpen, forgetLink } from '../app/files';
 import { convertChannels } from '../audio/effects';
 import { checkForUpdates } from '../app/updates';
 import { createShortcut } from '../app/shortcut';
@@ -17,7 +17,8 @@ import { pickAndInsertFile } from '../app/pickFile';
 
 /** Effects listed in the Levels and Restore menus (kept out of the Effects menu so nothing appears twice). */
 const IN_OTHER_MENUS = new Set(['amplify', 'loudnorm', 'normalize', 'envelope', 'fadeIn', 'fadeOut', 'compressor', 'limiter', 'gate',
-  'highpass', 'lowpass', 'dc', 'mbgate', 'denoise', 'denoiseSample', 'declick', 'interpolate', 'notch', 'declip', 'deess', 'removeSilence', 'trimSilence']);
+  'highpass', 'lowpass', 'dc', 'mbgate', 'denoise', 'denoiseSample', 'declick', 'interpolate', 'notch', 'declip', 'deess', 'removeSilence', 'trimSilence',
+  'cleanVoice', 'dereverb', 'breaths', 'pops', 'balance', 'levelVoice']);
 
 export type Item = { label: string; shortcut?: string; onClick?: () => void; disabled?: boolean; sub?: Item[]; testId?: string } | 'sep';
 
@@ -73,7 +74,7 @@ export function useMenus(loadRecent: boolean): Record<string, Item[]> {
       },
       'sep',
       { label: multitrack ? 'Save Session' : 'Save', shortcut: `${modKey}+S`, onClick: () => void saveCurrent(), disabled: multitrack ? !useMultitrack.getState().session.tracks.length : !doc, testId: 'menu-save' },
-      { label: multitrack ? 'Save Session As…' : 'Save As…', shortcut: `${modKey}+Shift+S`, onClick: () => void saveCurrent(true), disabled: multitrack ? !useMultitrack.getState().session.tracks.length : !doc, testId: 'menu-save-as' },
+      { label: multitrack ? 'Save Session As…' : 'Save As…', shortcut: `${modKey}+Shift+S`, onClick: saveAs, disabled: multitrack ? !useMultitrack.getState().session.tracks.length : !doc, testId: 'menu-save-as' },
       { label: 'Save All Tabs as One Project…', onClick: () => void saveAllAsProject(), disabled: !docs.length && !useMultitrack.getState().session.tracks.length, testId: 'menu-save-all' },
       'sep',
       { label: 'Export Audio…', shortcut: `${modKey}+E`, onClick: () => ed.setDialog({ type: 'export' }), disabled: !hasAudio },
@@ -115,6 +116,8 @@ export function useMenus(loadRecent: boolean): Record<string, Item[]> {
       { label: 'Convert to Stereo', onClick: () => ed.convertDoc('Convert to stereo', (a) => convertChannels(a, 2)), disabled: !doc || doc.audio.channels.length === 2 },
     ],
     Levels: [
+      { label: 'Balance Loud Audio…', onClick: fx('balance'), disabled: !hasAudio, testId: 'menu-balance' },
+      { label: 'Even Out Volume…', onClick: fx('levelVoice'), disabled: !hasAudio },
       { label: 'Amplify…', onClick: fx('amplify'), disabled: !hasAudio },
       { label: 'Loudness Normalize (LUFS)…', onClick: fx('loudnorm'), disabled: !hasAudio, testId: 'menu-loudnorm' },
       { label: 'Normalize…', onClick: fx('normalize'), disabled: !hasAudio },
@@ -135,6 +138,10 @@ export function useMenus(loadRecent: boolean): Record<string, Item[]> {
       })),
     })),
     Restore: [
+      { label: 'Clean Voice (AI)…', onClick: fx('cleanVoice'), disabled: !hasAudio, testId: 'menu-clean-voice' },
+      { label: 'Echo Remover…', onClick: fx('dereverb'), disabled: !hasAudio },
+      { label: 'Breath Reducer…', onClick: fx('breaths'), disabled: !hasAudio },
+      { label: 'Mic Pop Remover…', onClick: fx('pops'), disabled: !hasAudio },
       { label: 'High Pass…', onClick: fx('highpass'), disabled: !hasAudio },
       { label: 'Low Pass…', onClick: fx('lowpass'), disabled: !hasAudio },
       { label: 'DC Offset Correction', onClick: fx('dc'), disabled: !hasAudio },

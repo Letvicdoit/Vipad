@@ -46,6 +46,13 @@ app.on('open-file', (e, p) => {
   e.preventDefault();
   openPaths([p]);
 });
+const safeFileName = (n) => String(n).replace(/[\\/:*?"<>|]+/g, '_');
+/** Write to a temporary file first so a crash never leaves a half-written file. */
+function writeSafely(target, data) {
+  const tmp = `${target}.saving`;
+  fs.writeFileSync(tmp, data);
+  fs.renameSync(tmp, target);
+}
 function setupFileIpc() {
   ipcMain.handle('vipad:file-pending', () => {
     const list = pendingOpen;
@@ -65,25 +72,56 @@ function setupFileIpc() {
     if (r.canceled) return [];
     return r.filePaths.map(readForRenderer);
   });
-  ipcMain.handle('vipad:file-save', async (_e, opts) => {
-    const data = Buffer.from(opts.data);
-    let target = opts.path ? path.resolve(String(opts.path)) : null;
-    if (!target || !writable.has(target)) {
-      const r = await dialog.showSaveDialog(win, {
-        title: 'Save Vipad project',
-        defaultPath: path.join(app.getPath('documents'), String(opts.defaultName || 'Untitled.vipad').replace(/[\\/:*?"<>|]+/g, '_')),
-        filters: [{ name: 'Vipad project', extensions: ['vipad'] }],
-      });
-      if (r.canceled || !r.filePath) return null;
-      target = /\.vipad$/i.test(r.filePath) ? r.filePath : `${r.filePath}.vipad`;
-    }
-    // write to a temporary file first so a crash never leaves a half-written project
-    const tmp = `${target}.saving`;
-    fs.writeFileSync(tmp, data);
-    fs.renameSync(tmp, target);
+  /** Audio formats from Save As; Vipad projects otherwise. */
+  const extOf = (opts) => (opts.type && AUDIO_EXTS.concat('raw').includes(opts.type.ext) ? opts.type.ext : 'vipad');
+  const askSavePath = async (opts) => {
+    const ext = extOf(opts);
+    const r = await dialog.showSaveDialog(win, {
+      title: ext === 'vipad' ? 'Save Vipad project' : 'Save audio',
+      defaultPath: path.join(app.getPath('documents'), safeFileName(opts.defaultName || 'Untitled.vipad')),
+      filters: [{ name: ext === 'vipad' ? 'Vipad project' : String(opts.type.name), extensions: [ext] }],
+    });
+    if (r.canceled || !r.filePath) return null;
+    const target = path.resolve(r.filePath.toLowerCase().endsWith(`.${ext}`) ? r.filePath : `${r.filePath}.${ext}`);
     writable.add(target);
+    return target;
+  };
+  ipcMain.handle('vipad:file-ask', (_e, opts) => askSavePath(opts));
+  ipcMain.handle('vipad:file-save', async (_e, opts) => {
+    let target = opts.path ? path.resolve(String(opts.path)) : null;
+    if (!target || !writable.has(target)) target = await askSavePath(opts);
+    if (!target) return null;
+    writeSafely(target, Buffer.from(opts.data));
+    if (extOf(opts) !== 'vipad') writable.delete(target); // audio is written once per Save As
     if (isMac) app.addRecentDocument(target);
     return { path: target, name: path.basename(target) };
+  });
+
+  // Export: written straight into the folder the user chose, Downloads until then
+  const settingsFile = () => path.join(app.getPath('userData'), 'export-folder.json');
+  const exportFolder = () => {
+    try {
+      const { folder } = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
+      if (typeof folder === 'string' && fs.statSync(folder).isDirectory()) return folder;
+    } catch { /* nothing chosen yet, or the folder is gone */ }
+    return app.getPath('downloads');
+  };
+  ipcMain.handle('vipad:export-folder', () => exportFolder());
+  ipcMain.handle('vipad:export-pick', async () => {
+    const r = await dialog.showOpenDialog(win, { title: 'Choose the export folder', defaultPath: exportFolder(), properties: ['openDirectory', 'createDirectory'] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    fs.writeFileSync(settingsFile(), JSON.stringify({ folder: r.filePaths[0] }));
+    return r.filePaths[0];
+  });
+  ipcMain.handle('vipad:export-write', (_e, opts) => {
+    const folder = exportFolder();
+    const { name, ext } = path.parse(safeFileName(opts.name));
+    if (!AUDIO_EXTS.concat('raw').includes(ext.slice(1).toLowerCase())) throw new Error('Not an audio file');
+    fs.mkdirSync(folder, { recursive: true }); // Downloads may not exist yet on a fresh system
+    let file = `${name}${ext}`;
+    for (let n = 2; fs.existsSync(path.join(folder, file)); n++) file = `${name} (${n})${ext}`; // never replace an earlier export
+    writeSafely(path.join(folder, file), Buffer.from(opts.data));
+    return { name: file, folder };
   });
 }
 let win = null;

@@ -11,9 +11,16 @@ contextBridge.exposeInMainWorld('vipadDesktop', {
     return () => ipcRenderer.removeListener('vipad:action', handler);
   },
   platform: process.platform,
+  /** Exports go straight into the folder the user chose. */
+  exports: {
+    folder: () => ipcRenderer.invoke('vipad:export-folder'),
+    pick: () => ipcRenderer.invoke('vipad:export-pick'),
+    write: (opts) => ipcRenderer.invoke('vipad:export-write', opts),
+  },
   /** Vipad project files (.vipad) and audio: native dialogs; Save writes back to the file you chose. */
   files: {
     save: (opts) => ipcRenderer.invoke('vipad:file-save', opts),
+    ask: (opts) => ipcRenderer.invoke('vipad:file-ask', opts),
     open: () => ipcRenderer.invoke('vipad:file-open'),
     pending: () => ipcRenderer.invoke('vipad:file-pending'),
     onOpen: (cb) => {

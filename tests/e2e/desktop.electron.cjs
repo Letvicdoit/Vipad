@@ -54,6 +54,17 @@ const { chromium } = require('playwright');
   }));
   console.log('vban:', JSON.stringify(vbanRes));
   if (!vbanRes.ok || vbanRes.n !== 512 || vbanRes.last !== 511) throw new Error('VBAN loopback failed');
+  // Export writes straight into the export folder, without a dialog
+  const exported = await win.evaluate(() => window.vipadDesktop.exports.write({ name: 'vipad-smoke.wav', data: new Uint8Array([1, 2, 3]) }));
+  const exportedPath = require('node:path').join(exported.folder, exported.name);
+  if (require('node:fs').statSync(exportedPath).size !== 3) throw new Error('export did not reach the folder');
+  require('node:fs').unlinkSync(exportedPath);
+  console.log('export:', exportedPath);
+  // Clean Voice: the AI engine must load inside the packaged app (file://)
+  await win.click('[data-testid=tab-home]');
+  await win.click('[data-testid=clean-voice]');
+  await win.getByText('Clean Voice (AI) applied').waitFor({ timeout: 30000 });
+  console.log('clean voice: ok');
   // .vipad projects: double-clicking one while Vipad is open sends it to the running app (second instance),
   // and Save then writes straight back to that file without asking again
   const fs = require('node:fs');

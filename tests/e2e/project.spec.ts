@@ -89,7 +89,26 @@ test.describe('.vipad project files', () => {
     // Save As always asks
     await openMenu(page, 'File');
     await menuItem(page, 'menu-save-as').click();
+    await page.getByTestId('save-as-confirm').click();
     await expect.poll(() => picks(page)).toBe(2);
+    expect((await writes(page)).at(-1)).toMatchObject({ name: 'Tone.vipad', head: 'VIPADPRJ' });
+  });
+
+  test('Save As writes other audio formats under the chosen name', async ({ page }) => {
+    await fakeSavePicker(page);
+    await openApp(page);
+    await generateTone(page, 1);
+    for (const [type, head] of [['wav', 'RIFF'], ['flac', 'fLaC'], ['mp3', 'ID3']]) {
+      const n = (await writes(page)).length;
+      await page.keyboard.press('Control+Shift+S');
+      await page.getByTestId('save-as-name').fill('My take');
+      await page.getByTestId('save-as-type').selectOption(type);
+      await page.getByTestId('save-as-confirm').click();
+      await expect.poll(() => writes(page)).toHaveLength(n + 1);
+      const last = (await writes(page)).at(-1)!;
+      expect(last.name).toBe(`My take.${type}`);
+      expect(last.head.startsWith(head)).toBe(true);
+    }
   });
 
   test('saving during a recording finishes the take first and saves it', async ({ page }) => {
@@ -163,5 +182,39 @@ test.describe('nothing is repeated', () => {
     await expect(page.locator('.transport').getByRole('button', { name: 'Record', exact: true })).toHaveCount(0);
     // Export lives in the top bar only
     await expect(page.getByRole('button', { name: /^Export$/ })).toHaveCount(1);
+  });
+});
+
+test.describe('export folder', () => {
+  test('exports go straight into the chosen folder, are never overwritten, and the choice is remembered', async ({ page }) => {
+    page.on('pageerror', (e) => { throw e; });
+    // a real folder handle (the browser's private storage) stands in for one picked on disk
+    await page.addInitScript(() => {
+      (window as any).showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('Sermons', { create: true });
+      (window as any).showSaveFilePicker = () => { throw new Error('a save dialog opened'); };
+    });
+    let downloads = 0;
+    page.on('download', () => downloads++);
+    await openApp(page);
+    await generateTone(page, 1);
+    const files = () => page.evaluate(async () => {
+      const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('Sermons', { create: true });
+      const out: string[] = [];
+      for await (const [name, h] of (dir as any).entries()) out.push(`${name} ${(await h.getFile()).size > 1000 ? 'ok' : 'empty'}`);
+      return out.sort();
+    });
+    await page.keyboard.press('Control+e');
+    await page.getByTestId('export-folder-choose').click();
+    await expect(page.getByTestId('export-folder')).toHaveText('Sermons');
+    await page.getByTestId('export-confirm').click();
+    await expect(page.getByText(/Exported Tone\.mp3 to Sermons/)).toBeVisible();
+    await page.reload();
+    await expect(page.getByTestId('waveform')).toBeVisible();
+    await page.keyboard.press('Control+e');
+    await expect(page.getByTestId('export-folder')).toHaveText('Sermons');
+    await page.getByTestId('export-confirm').click();
+    await expect(page.getByText(/Exported Tone \(2\)\.mp3 to Sermons/)).toBeVisible();
+    expect(await files()).toEqual(['Tone (2).mp3 ok', 'Tone.mp3 ok']);
+    expect(downloads).toBe(0);
   });
 });

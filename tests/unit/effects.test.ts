@@ -18,10 +18,11 @@ function dominantFreq(a: AudioData) {
 }
 
 describe('effects registry', () => {
-  it('every effect runs on mono and stereo without NaN', () => {
+  it('every effect runs on mono and stereo without NaN', async () => {
     const mono = tone(SR, 1, 0.5, 440, -6);
     const stereo = tone(SR, 2, 0.5, 440, -6);
     for (const e of EFFECTS) {
+      await e.prepare?.();
       for (const src of [mono, stereo]) {
         const out = e.apply(src, defaultParams(e), { profile: noise(SR, src.channels.length, 0.3, 'white', -40) });
         expect(out.channels.length, e.id).toBe(src.channels.length);

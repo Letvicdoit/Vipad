@@ -31,15 +31,10 @@ function blockLoudness(weighted: Float32Array[], sr: number, blockSec: number, h
     for (const c of weighted) { let s = 0; for (let i = 0; i < n; i++) s += c[i] * c[i]; ms += s / n; }
     return [lufs(ms)];
   }
-  // prefix sums of squares per channel for O(1) block energy
-  const pre = weighted.map((c) => {
-    const p = new Float64Array(n + 1);
-    for (let i = 0; i < n; i++) p[i + 1] = p[i] + c[i] * c[i];
-    return p;
-  });
   for (let s = 0; s + B <= n; s += H) {
     let ms = 0;
-    for (const p of pre) ms += (p[s + B] - p[s]) / B; // channel weights are 1.0 for L/R/mono
+    // summed directly: prefix sums would need over 1 GB for a half-hour stereo file
+    for (const c of weighted) { let e = 0; for (let i = s; i < s + B; i++) e += c[i] * c[i]; ms += e / B; } // channel weights are 1.0 for L/R/mono
     out.push(lufs(ms));
   }
   return out;
@@ -54,26 +49,27 @@ function gatedMean(blocks: number[], relGate: number): number {
   return gated.length ? mean(gated) : -Infinity;
 }
 
+const TAPS = 8;
+/** Windowed-sinc weights for the points 1/4, 2/4 and 3/4 of the way between two samples. */
+const BETWEEN = [1, 2, 3].map((k) => Float64Array.from({ length: 2 * TAPS }, (_, m) => {
+  const x = k / 4 - (m - TAPS + 1);
+  return (Math.sin(Math.PI * x) / (Math.PI * x)) * (0.5 + 0.5 * Math.cos((Math.PI * x) / TAPS));
+}));
+
 export function truePeak(a: AudioData): number {
   // 4× oversampling with a short windowed-sinc interpolator catches inter-sample peaks
   let peak = 0;
-  const taps = 8;
   for (const c of a.channels) {
     const n = c.length;
     for (let i = 0; i < n; i++) {
       const v = Math.abs(c[i]);
       if (v > peak) peak = v;
       if (v < peak * 0.5) continue; // only look between already-loud samples
-      for (let k = 1; k < 4; k++) {
-        const t = k / 4;
+      const first = i - TAPS + 1;
+      const m0 = Math.max(0, -first), m1 = Math.min(2 * TAPS, n - first);
+      for (const h of BETWEEN) {
         let s = 0;
-        for (let j = -taps + 1; j <= taps; j++) {
-          const idx = i + j;
-          if (idx < 0 || idx >= n) continue;
-          const x = t - j;
-          const w = 0.5 + 0.5 * Math.cos((Math.PI * x) / taps);
-          s += c[idx] * (Math.sin(Math.PI * x) / (Math.PI * x)) * w;
-        }
+        for (let m = m0; m < m1; m++) s += c[first + m] * h[m];
         if (Math.abs(s) > peak) peak = Math.abs(s);
       }
     }

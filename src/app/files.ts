@@ -22,7 +22,9 @@ export const SESSION_KEY = '__session__';
 export const linkOf = (key: string) => links.get(key) ?? null;
 
 interface DesktopFiles {
-  save: (o: { defaultName: string; data: Uint8Array; path?: string }) => Promise<{ path: string; name: string } | null>;
+  save: (o: { defaultName: string; data: Uint8Array; path?: string; type?: { name: string; ext: string } }) => Promise<{ path: string; name: string } | null>;
+  /** Ask where to save, without writing yet. */
+  ask: (o: { defaultName: string; type: { name: string; ext: string } }) => Promise<string | null>;
   open: () => Promise<{ path: string; name: string; data: Uint8Array }[]>;
   pending: () => Promise<{ path: string; name: string; data: Uint8Array }[]>;
   onOpen: (cb: (files: { path: string; name: string; data: Uint8Array }[]) => void) => () => void;
@@ -98,14 +100,14 @@ async function guarded(fn: () => Promise<void>) {
 }
 
 /** Save the current tab as a .vipad project (or, in multitrack mode, the multitrack session). */
-export function saveCurrent(saveAs = false): Promise<void> {
+export function saveCurrent(saveAs = false, asName?: string): Promise<void> {
   if (useSettings.getState().multitrack) return saveSession(saveAs);
   return guarded(async () => {
     const ed = useEditor.getState();
     const d = ed.active();
     if (!d) return ed.toast('Nothing to save yet — record or open some audio first.', 'info');
     const bytes = await encodeProject({ kind: 'file', docs: [docToProject(d)], session: null, activeIndex: 0 }, CURRENT);
-    const link = await writeProject(bytes, d.name, links.get(d.id) ?? null, saveAs);
+    const link = await writeProject(bytes, asName ?? d.name, links.get(d.id) ?? null, saveAs);
     if (!link) return;
     links.set(d.id, link);
     const newName = baseName(link.name);
@@ -113,6 +115,46 @@ export function saveCurrent(saveAs = false): Promise<void> {
     saveToLibrary(d.id, newName || d.name, d.audio).catch(() => undefined); // keeps Open Recent up to date
     ed.toast(`Saved ${newName || d.name}${PROJECT_EXT} — ${where(link)}`, 'success');
   });
+}
+
+/** The Save As command: a new name, as a Vipad project or any audio format. A multitrack session is saved as a project. */
+export function saveAs(): void {
+  if (useSettings.getState().multitrack) return void saveSession(true);
+  const ed = useEditor.getState();
+  if (!isRecording()) return ed.setDialog({ type: 'saveAs' });
+  // finish the take first, so the saved file contains it
+  void useRecording.getState().stop().then(() => ed.setDialog({ type: 'saveAs' }));
+}
+
+/** Ask where to save an audio file and write it. Returns the file name, or null if the user cancelled. */
+export async function saveAudioAs(fileName: string, fmt: { label: string; ext: string; mime: string }, render: () => Promise<Blob>): Promise<string | null> {
+  const file = `${safeName(fileName)}.${fmt.ext}`;
+  const d = desktop();
+  if (d) {
+    const type = { name: fmt.label, ext: fmt.ext };
+    const path = await d.ask({ defaultName: file, type });
+    if (!path) return null;
+    const data = new Uint8Array(await (await render()).arrayBuffer());
+    return (await d.save({ defaultName: file, data, path, type }))?.name ?? null;
+  }
+  const pick = isNative() ? null : savePicker();
+  if (pick) {
+    let handle: FileSystemFileHandle;
+    try {
+      // ask first: browsers only allow the dialog straight after a click, and encoding can take a while
+      handle = await pick({ suggestedName: file, types: [{ description: fmt.label, accept: { [fmt.mime]: [`.${fmt.ext}`] } }] });
+    } catch (e) {
+      if ((e as DOMException).name === 'AbortError') return null;
+      throw e;
+    }
+    const blob = await render();
+    const w = await handle.createWritable();
+    await w.write(blob);
+    await w.close();
+    return handle.name;
+  }
+  await saveFile(await render(), file);
+  return file;
 }
 
 /** Save the multitrack session as a .vipad project. */

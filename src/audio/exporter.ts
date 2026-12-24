@@ -1,5 +1,6 @@
 /** Export rendering: channel conversion, high-quality sample-rate conversion and encoding to every supported format. */
 import { AudioData, length, toMono, toStereo } from './buffer';
+import { resampleHQ } from './resample';
 import { encodeWav, WavBitDepth } from './wav';
 import { encodeMp3 } from './mp3';
 import { encodeFlac } from './codecs/flac';
@@ -8,6 +9,8 @@ import { encodeAu } from './codecs/au';
 import { quantize } from './codecs/bits';
 import { Tags, id3v2, hasTags, concatBytes } from './codecs/tags';
 import { canEncode, encodeOggOpus, encodeWebmOpus, encodeM4a } from './codecs/webcodecs';
+
+export { resampleHQ } from './resample';
 
 export type ExportFormat = 'mp3' | 'm4a' | 'ogg' | 'webm' | 'wav' | 'flac' | 'aiff' | 'au' | 'raw';
 export type ExportChannels = 'mono' | 'stereo';
@@ -100,65 +103,6 @@ export async function availableFormats(): Promise<ExportFormat[]> {
   return out;
 }
 
-/**
- * High-quality sample-rate conversion.
- * Downsampling: windowed-sinc (Blackman) low-pass at the new Nyquist, so content above it can't alias.
- * Upsampling: 4-point cubic Hermite interpolation (smooth, no new frequency content).
- */
-export function resampleHQ(a: AudioData, target: number): AudioData {
-  const src = a.sampleRate;
-  if (src === target || length(a) === 0) return { sampleRate: target, channels: a.channels.map((c) => new Float32Array(c)) };
-  const n = length(a);
-  const ratio = src / target;
-  const outLen = Math.max(1, Math.round(n / ratio));
-  if (ratio < 1) {
-    return {
-      sampleRate: target,
-      channels: a.channels.map((c) => {
-        const out = new Float32Array(outLen);
-        const at = (i: number) => c[i < 0 ? 0 : i >= n ? n - 1 : i];
-        for (let k = 0; k < outLen; k++) {
-          const pos = k * ratio;
-          const i = Math.floor(pos);
-          const t = pos - i;
-          const y0 = at(i - 1), y1 = at(i), y2 = at(i + 1), y3 = at(i + 2);
-          const c1 = 0.5 * (y2 - y0);
-          const c2 = y0 - 2.5 * y1 + 2 * y2 - 0.5 * y3;
-          const c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2);
-          out[k] = ((c3 * t + c2) * t + c1) * t + y1;
-        }
-        return out;
-      }),
-    };
-  }
-  const ZERO_CROSSINGS = 12;
-  const cutoff = 0.95 / ratio;
-  const half = Math.ceil(ZERO_CROSSINGS * ratio);
-  const sinc = (x: number) => (x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x));
-  return {
-    sampleRate: target,
-    channels: a.channels.map((c) => {
-      const out = new Float32Array(outLen);
-      for (let k = 0; k < outLen; k++) {
-        const center = k * ratio;
-        const i0 = Math.ceil(center - half);
-        const i1 = Math.floor(center + half);
-        let acc = 0;
-        let wsum = 0;
-        for (let i = i0; i <= i1; i++) {
-          const d = i - center;
-          const w = 0.42 + 0.5 * Math.cos((Math.PI * d) / half) + 0.08 * Math.cos((2 * Math.PI * d) / half);
-          const h = cutoff * sinc(cutoff * d) * w;
-          wsum += h;
-          if (i >= 0 && i < n) acc += c[i] * h;
-        }
-        out[k] = wsum ? acc / wsum : 0;
-      }
-      return out;
-    }),
-  };
-}
-
 /** Apply channel layout + sample rate exactly as the file will be written. */
 export function prepareExport(src: AudioData, o: ExportOptions): AudioData {
   let a = src;
@@ -184,10 +128,24 @@ function encodeRaw(a: AudioData, bits: number): Uint8Array {
   return out;
 }
 
-export async function renderExport(src: AudioData, o: ExportOptions, onProgress?: (p: number) => void): Promise<{ blob: Blob; ext: string; audio: AudioData }> {
-  const a = prepareExport(src, o);
+/**
+ * Peaks above 0 dBFS cannot be stored in integer or compressed formats: they would be chopped flat (distortion).
+ * Turn the whole file down just enough to fit instead. `reducedDb` is 0 when nothing had to change.
+ */
+export function fitPeaks(a: AudioData): { audio: AudioData; reducedDb: number } {
+  let pk = 0;
+  for (const c of a.channels) for (let i = 0; i < c.length; i++) { const v = Math.abs(c[i]); if (v > pk) pk = v; }
+  if (pk <= 1) return { audio: a, reducedDb: 0 };
+  const g = 0.98 / pk;
+  return { audio: { sampleRate: a.sampleRate, channels: a.channels.map((c) => c.map((v) => v * g)) }, reducedDb: -20 * Math.log10(g) };
+}
+
+export async function renderExport(src: AudioData, o: ExportOptions, onProgress?: (p: number) => void): Promise<{ blob: Blob; ext: string; audio: AudioData; reducedDb: number }> {
   const f = FORMATS[o.format];
   const { bits, encoding } = effectiveDepth(o);
+  const isFloat = !f.bitrates && bits === 32;
+  const prepared = prepareExport(src, o);
+  const { audio: a, reducedDb } = isFloat ? { audio: prepared, reducedDb: 0 } : fitPeaks(prepared);
   const kbps = effectiveBitrate(o);
   const tags = o.tags ?? {};
   let bytes: Uint8Array;
@@ -206,7 +164,7 @@ export async function renderExport(src: AudioData, o: ExportOptions, onProgress?
     case 'webm': bytes = await encodeWebmOpus(a, kbps * 1000, onProgress); break;
     case 'm4a': bytes = await encodeM4a(a, kbps * 1000, onProgress); break;
   }
-  return { blob: new Blob([bytes as BlobPart], { type: f.mime }), ext: f.ext, audio: a };
+  return { blob: new Blob([bytes as BlobPart], { type: f.mime }), ext: f.ext, audio: a, reducedDb };
 }
 
 export function estimateSize(a: AudioData, o: ExportOptions): number {

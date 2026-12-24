@@ -1,3 +1,4 @@
+import { runEffect } from '../../audio/runEffect';
 import { useEffect, useState } from 'react';
 import { FilePlus2, Keyboard, Library, Trash2, FolderOpen, Layers, Info, Upload } from 'lucide-react';
 import { Modal } from './Modal';
@@ -7,7 +8,8 @@ import { listLibrary, loadFromLibrary, deleteFromLibrary, LibraryItem } from '..
 import { formatTime, modKey } from '../../app/format';
 import { EFFECTS, EFFECTS_BY_ID, defaultParams } from '../../audio/effects';
 import { renderExport, ExportOptions, RateField, ChannelsField, FormatSelect, useFormats } from './ExportDialog';
-import { saveFile } from '../../app/platform';
+import { openExportFolder } from '../../app/exportFolder';
+import { ExportFolderField } from '../ExportFolderField';
 import { useSettings } from '../../store/settings';
 import { allDocs, deleteDoc, StoredDoc, putDoc, RETENTION_MS } from '../../audio/recovery';
 import { RotateCcw } from 'lucide-react';
@@ -210,14 +212,20 @@ export function BatchDialog() {
   const run = async () => {
     const st = useEditor.getState();
     let ok = 0;
+    let save;
+    try {
+      save = await openExportFolder();
+    } catch (e) {
+      return st.toast((e as Error).message, 'error');
+    }
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
       setProgress(`Processing ${i + 1} of ${files.length}: ${f.name}`);
       try {
         let a = await decodeFile(f);
-        if (effect !== 'none') a = EFFECTS_BY_ID[effect].apply(a, defaultParams(EFFECTS_BY_ID[effect]));
+        if (effect !== 'none') a = await runEffect(effect, a, defaultParams(EFFECTS_BY_ID[effect]));
         const { blob, ext } = await renderExport(a, { format: fmt, bitDepth: 16, bitrate: 192, sampleRate: rate, channels });
-        await saveFile(blob, `${f.name.replace(/\.[^.]+$/, '')}-vipad.${ext}`);
+        await save(blob, `${f.name.replace(/\.[^.]+$/, '')}-vipad.${ext}`);
         ok++;
       } catch (e) {
         st.toast(`${f.name}: ${(e as Error).message}`, 'error');
@@ -253,7 +261,7 @@ export function BatchDialog() {
             <span className="field-label">Effect (default settings)</span>
             <select value={effect} onChange={(e) => setEffect(e.target.value)}>
               <option value="none">None — convert only</option>
-              {EFFECTS.filter((e) => !e.stereoOnly).map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
+              {EFFECTS.filter((e) => !e.stereoOnly && !e.needsProfile).map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
             </select>
           </label>
           <FormatSelect value={fmt} onChange={setFmt} formats={formats} />
@@ -262,6 +270,7 @@ export function BatchDialog() {
           <ChannelsField value={channels} onChange={setChannels} original={2} />
           <RateField value={rate} onChange={setRate} original={48000} format={fmt} />
         </div>
+        <ExportFolderField />
         {progress && <p className="muted" role="status">{progress}</p>}
       </div>
     </Modal>

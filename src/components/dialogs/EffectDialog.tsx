@@ -45,7 +45,8 @@ export function EffectDialog({ effectId }: { effectId: string }) {
           unsub();
         }
       });
-    } catch {
+    } catch (err) {
+      useEditor.getState().toast(`Preview failed: ${(err as Error).message}`, 'error');
       setPreviewing(false);
     }
   };

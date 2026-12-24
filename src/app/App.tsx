@@ -28,7 +28,8 @@ import { isElectron } from './platform';
 import { useRecording, isRecording } from '../store/recording';
 import { LiveRecording } from '../components/LiveRecording';
 import { normalizeCode } from '../link/protocol';
-import { saveCurrent, pickAndOpen, openAnyFiles, listenForOpenedFiles } from './files';
+import { SaveAsDialog } from '../components/dialogs/SaveAsDialog';
+import { saveCurrent, saveAs, pickAndOpen, openAnyFiles, listenForOpenedFiles } from './files';
 import { LinkDialog } from '../components/dialogs/LinkDialog';
 
 let autosaveStarted = false;
@@ -44,6 +45,7 @@ function Dialogs() {
     case 'new': return <NewDialog />;
     case 'shortcuts': return <ShortcutsDialog />;
     case 'library': return <LibraryDialog />;
+    case 'saveAs': return <SaveAsDialog />;
     case 'batch': return <BatchDialog />;
     case 'about': return <AboutDialog />;
     case 'settings': return <SettingsDialog />;
@@ -63,7 +65,7 @@ function useShortcuts() {
       const k = e.key.toLowerCase();
       const run = (fn: () => void) => { e.preventDefault(); fn(); };
       if (mod && e.key === ',') return run(() => st.setDialog({ type: 'settings' }));
-      if (mod && k === 's') return run(() => void saveCurrent(e.shiftKey));
+      if (mod && k === 's') return run(() => (e.shiftKey ? saveAs() : void saveCurrent()));
       if (mod && k === 'o') return run(() => void pickAndOpen());
       if (e.key === 'F11') return run(toggleFullscreen);
       if (mod && e.altKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) return run(() => cycleFile(e.key === 'ArrowRight' ? 1 : -1));

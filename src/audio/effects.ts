@@ -1,6 +1,8 @@
 import { AudioData, length, toMono, clone } from './buffer';
 import { linearFromDb, stats, findSoundBounds } from './analysis';
 import { measureLoudness, LOUDNESS_TARGETS } from './loudness';
+import { loadDenoiser, denoiseVoice } from './voiceAI';
+import { detectHum, dereverb, reduceBreaths, removePops, levelVoice, matchSides } from './restoration';
 import {
   applyBiquad,
   biquadCoeffs,
@@ -21,6 +23,8 @@ export type Params = Record<string, number | string>;
 
 export interface EffectContext {
   profile?: AudioData;
+  /** 0..1, for effects slow enough to need a progress display. */
+  onProgress?: (p: number) => void;
 }
 
 export type EffectCategory = 'Volume' | 'Time & Pitch' | 'Filters & EQ' | 'Dynamics' | 'Restoration' | 'Special' | 'Channels';
@@ -41,6 +45,10 @@ export interface EffectDef {
   /** Requires a noise profile captured with “Grab Noise Sample”. */
   needsProfile?: boolean;
   apply: (a: AudioData, p: Params, ctx?: EffectContext) => AudioData;
+  /** Loads anything heavy (an AI model) once, before `apply` runs. */
+  prepare?: () => Promise<void>;
+  /** Slow effects: `stage` can run on separate pieces of the audio at the same time, then `finish` runs on the joined result. */
+  split?: { stage: EffectDef['apply']; finish: EffectDef['apply'] };
 }
 
 const num = (p: Params, k: string) => Number(p[k]);
@@ -409,14 +417,15 @@ export const EFFECTS: EffectDef[] = [
     id: 'notch',
     name: 'Notch (Hum) Filter',
     category: 'Restoration',
-    description: 'Remove mains hum at 50/60 Hz and its harmonics.',
+    description: 'Remove mains hum and its harmonics. Auto finds whether it is 50 or 60 Hz.',
     params: [
       {
         key: 'freq',
         label: 'Mains frequency',
         type: 'select',
-        default: '50',
+        default: 'auto',
         options: [
+          { value: 'auto', label: 'Auto detect' },
           { value: '50', label: '50 Hz (EU / Africa / Asia)' },
           { value: '60', label: '60 Hz (Americas)' },
         ],
@@ -426,7 +435,8 @@ export const EFFECTS: EffectDef[] = [
     apply: (a, p) =>
       mapChannels(a, (c) => {
         let o = c;
-        const f0 = Number(p.freq);
+        const f0 = p.freq === 'auto' ? detectHum(c, a.sampleRate) : Number(p.freq);
+        if (!f0) return new Float32Array(c);
         for (let h = 1; h <= num(p, 'harmonics'); h++) o = applyBiquad(o, biquadCoeffs('notch', a.sampleRate, f0 * h, 30));
         return o;
       }),
@@ -656,8 +666,13 @@ export const EFFECTS: EffectDef[] = [
           const s = i - 1;
           if (e - s >= 3 && s >= 1 && e < c.length - 1) {
             // cubic through the slopes on both sides of the flat run
-            const y0 = c[s], y1 = c[e], m0 = c[s] - c[s - 1], m1 = c[e + 1] - c[e];
+            const y0 = c[s], y1 = c[e];
+            let m0 = c[s] - c[s - 1], m1 = c[e + 1] - c[e];
             const L = e - s;
+            // a long flat run says nothing about how high the real peak was: never guess more than +4 dB
+            const maxSlope = (4 * 0.585 * lim) / L;
+            m0 = Math.max(-maxSlope, Math.min(maxSlope, m0));
+            m1 = Math.max(-maxSlope, Math.min(maxSlope, m1));
             for (let k = 1; k < L; k++) {
               const t = k / L, t2 = t * t, t3 = t2 * t;
               o[s + k] = (2 * t3 - 3 * t2 + 1) * y0 + (t3 - 2 * t2 + t) * m0 * L + (-2 * t3 + 3 * t2) * y1 + (t3 - t2) * m1 * L;
@@ -903,6 +918,80 @@ export const EFFECTS: EffectDef[] = [
       }
       return { sampleRate: a.sampleRate, channels: [L, R] };
     },
+  },
+  // ---------------- Voice clean-up
+  {
+    id: 'cleanVoice',
+    name: 'Clean Voice (AI)',
+    category: 'Restoration',
+    description: 'AI removes background noise and keeps the voice, then sets a comfortable loudness. Runs on this device.',
+    params: [
+      { key: 'strength', label: 'Noise removal', type: 'number', min: 6, max: 60, step: 1, default: 30, unit: 'dB' },
+      {
+        key: 'loudness', label: 'Loudness afterwards', type: 'select', default: '-16',
+        options: [{ value: '-16', label: '−16 LUFS (podcast, sermon)' }, { value: '-14', label: '−14 LUFS (YouTube, Spotify)' }, { value: 'off', label: 'Leave as it is' }],
+      },
+    ],
+    prepare: loadDenoiser,
+    split: {
+      stage: (a, p, ctx) => denoiseVoice(a, num(p, 'strength'), ctx?.onProgress),
+      finish: (a, p) => (p.loudness === 'off' ? a : EFFECTS_BY_ID.loudnorm.apply(a, { target: p.loudness, ceiling: -1 })),
+    },
+    apply: (a, p, ctx) => {
+      const { stage, finish } = EFFECTS_BY_ID.cleanVoice.split!;
+      return finish(stage(a, p, ctx), p, ctx);
+    },
+  },
+  {
+    id: 'dereverb',
+    name: 'Echo Remover',
+    category: 'Restoration',
+    description: 'Dry out room echo from halls and bare rooms.',
+    params: [
+      { key: 'amount', label: 'Amount', type: 'number', min: 10, max: 100, step: 5, default: 60, unit: '%' },
+      { key: 'room', label: 'Echo length', type: 'number', min: 0.2, max: 3, step: 0.1, default: 0.8, unit: 's' },
+    ],
+    split: { stage: (a, p) => dereverb(a, num(p, 'amount') / 100, num(p, 'room')), finish: (a) => a },
+    apply: (a, p) => dereverb(a, num(p, 'amount') / 100, num(p, 'room')),
+  },
+  {
+    id: 'breaths',
+    name: 'Breath Reducer',
+    category: 'Restoration',
+    description: 'Turn down breaths between words without touching the words.',
+    params: [{ key: 'reduction', label: 'Reduction', type: 'number', min: 3, max: 40, step: 1, default: 14, unit: 'dB' }],
+    apply: (a, p) => reduceBreaths(a, num(p, 'reduction')),
+  },
+  {
+    id: 'pops',
+    name: 'Mic Pop Remover',
+    category: 'Restoration',
+    description: 'Soften the thump of “p” and “b” sounds and bumps on the mic.',
+    params: [{ key: 'strength', label: 'Strength', type: 'number', min: 1, max: 10, step: 1, default: 6 }],
+    apply: (a, p) => removePops(a, num(p, 'strength')),
+  },
+  {
+    id: 'balance',
+    name: 'Balance Loud Audio',
+    category: 'Volume',
+    description: 'For audio that is too loud or jumps up and down: evens out left and right, tames loud parts, lifts quiet ones and sets a comfortable loudness.',
+    params: [
+      { key: 'evenness', label: 'Even out by up to', type: 'number', min: 0, max: 20, step: 1, default: 8, unit: 'dB' },
+      { key: 'target', label: 'Loudness', type: 'select', default: '-16', options: LOUDNESS_TARGETS },
+    ],
+    apply: (a, p) => {
+      const range = num(p, 'evenness');
+      const sides = matchSides(a);
+      return EFFECTS_BY_ID.loudnorm.apply(range > 0 ? levelVoice(sides, range) : sides, { target: p.target, ceiling: -1 });
+    },
+  },
+  {
+    id: 'levelVoice',
+    name: 'Even Out Volume',
+    category: 'Dynamics',
+    description: 'Bring quiet and loud speech to the same level. Pauses are not boosted.',
+    params: [{ key: 'range', label: 'Most it may change', type: 'number', min: 3, max: 20, step: 1, default: 10, unit: 'dB' }],
+    apply: (a, p) => levelVoice(a, num(p, 'range')),
   },
 ];
 

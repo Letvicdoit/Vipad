@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useRecording } from '../store/recording';
+import { useRecording, LOWER_INPUT } from '../store/recording';
 import { Recorder } from '../audio/recorder';
 import { player } from '../audio/player';
 import { formatTime } from '../app/format';
@@ -130,8 +130,13 @@ export function LiveRecording() {
 
   const countdown = useRecording((s) => s.countdown);
   const [waiting, setWaiting] = useState(false);
+  const [tooLoud, setTooLoud] = useState(false);
   useEffect(() => {
-    const id = setInterval(() => setWaiting(!!useRecording.getState().recorder?.waiting), 200);
+    const id = setInterval(() => {
+      const r = useRecording.getState().recorder;
+      setWaiting(!!r?.waiting);
+      setTooLoud(!!r?.overloadAt && performance.now() - r.overloadAt < 4000);
+    }, 200);
     return () => clearInterval(id);
   }, []);
 
@@ -142,6 +147,7 @@ export function LiveRecording() {
         <canvas ref={mainRef} className="live-main" role="img" aria-label="Live recording waveform" />
         {status === 'countdown' && <div className="countdown" data-testid="countdown" aria-live="assertive">{countdown}</div>}
         {waiting && status === 'recording' && <div className="waiting-badge">Sound-activated · waiting for sound</div>}
+        {tooLoud && <div className="overload-badge" role="alert" data-testid="overload"><strong>Too loud: the sound is distorting.</strong> {LOWER_INPUT}</div>}
       </div>
       {player.playing && <p className="live-note">Playing the existing audio while you record — use headphones to avoid echo.</p>}
     </div>

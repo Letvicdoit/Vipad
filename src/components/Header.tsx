@@ -6,6 +6,7 @@ import {
   SlidersVertical, Drum, Bell, Gauge, Timer, Music2, Rewind, Repeat2, Church, Users, Zap, Waves, Orbit, LayoutGrid,
   AudioWaveform, Tv, BetweenHorizontalStart, Hash, BarChart3, AudioLines, UnfoldVertical, FoldVertical, ScanSearch, LocateFixed, Flag, Disc, Headphones,
   Split, SquareSplitHorizontal, Bookmark, Merge, FileInput, Settings as SettingsIcon, Radio, LineChart, Layers, Library, Keyboard, Info, PanelRight,
+  MicVocal, Scale, EarOff, Speech, CircleOff, Equal,
 } from 'lucide-react';
 import { useEditor } from '../store/editor';
 import { Logo } from './Logo';
@@ -14,7 +15,7 @@ import { convertChannels } from '../audio/effects';
 import { modKey } from '../app/format';
 import { MainMenu } from './MainMenu';
 import { AutosaveBadge } from './Chrome';
-import { saveCurrent, pickAndOpen } from '../app/files';
+import { saveCurrent, saveAs, pickAndOpen } from '../app/files';
 import { useRecording } from '../store/recording';
 import { useMultitrack } from '../store/multitrack';
 import { sessionLength } from '../audio/mixer';
@@ -60,6 +61,7 @@ export function Header({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   const hasSel = !!doc?.selection;
   const hasAudio = !!doc && doc.audio.channels[0].length > 0;
   const mtLength = useMultitrack((m) => sessionLength(m.session));
+  const busy = useEditor((s) => !!s.busy);
   const recBusy = useRecording((r) => r.status !== 'idle');
   // undo / redo for whichever editor is showing (waveform file or multitrack session)
   const mtUndo = useMultitrack((m) => m.undoStack.length);
@@ -80,7 +82,14 @@ export function Header({ onToggleSidebar }: { onToggleSidebar: () => void }) {
           { label: 'New', icon: <FilePlus2 size={18} />, onClick: () => st.setDialog({ type: 'new' }), title: `New (${modKey}+N)` },
           { label: 'Open', icon: <FolderOpen size={18} />, onClick: () => void pickAndOpen(), title: `Open an audio file or a Vipad project (${modKey}+O)`, testId: 'open' },
           { label: 'Save', icon: <Save size={18} />, onClick: () => void saveCurrent(), disabled: !doc, title: `Save as a Vipad project you can keep editing (${modKey}+S)`, testId: 'save' },
-          { label: 'Save As', icon: <FilePenLine size={18} />, onClick: () => void saveCurrent(true), disabled: !doc, title: `Save a copy under a new name (${modKey}+Shift+S)`, testId: 'save-as' },
+          { label: 'Save As', icon: <FilePenLine size={18} />, onClick: saveAs, disabled: !doc, title: `Save under a new name or as MP3, WAV, FLAC and more (${modKey}+Shift+S)`, testId: 'save-as' },
+        ],
+      },
+      {
+        title: 'One-click fix',
+        items: [
+          { label: 'Clean Voice', icon: <MicVocal size={18} />, onClick: () => void st.quickFix('cleanVoice'), disabled: !hasAudio || busy, title: 'AI removes background noise and keeps the voice. Works on the selection, or the whole file.', testId: 'clean-voice' },
+          { label: 'Balance Loud', icon: <Scale size={18} />, onClick: () => void st.quickFix('balance'), disabled: !hasAudio || busy, title: 'Bring audio that is too loud or uneven to a comfortable, steady level', testId: 'balance-loud' },
         ],
       },
       {
@@ -114,6 +123,7 @@ export function Header({ onToggleSidebar }: { onToggleSidebar: () => void }) {
         items: [
           { label: 'Compressor', icon: <Minimize2 size={18} />, onClick: fx('compressor'), disabled: !hasAudio },
           { label: 'Limiter', icon: <ArrowUpToLine size={18} />, onClick: fx('limiter'), disabled: !hasAudio },
+          { label: 'Even Out', icon: <Equal size={18} />, onClick: fx('levelVoice'), disabled: !hasAudio, title: 'Even out quiet and loud speech' },
           { label: 'Noise Gate', icon: <DoorClosed size={18} />, onClick: fx('gate'), disabled: !hasAudio },
         ],
       },
@@ -136,6 +146,9 @@ export function Header({ onToggleSidebar }: { onToggleSidebar: () => void }) {
           { label: 'Hum', icon: <ZapOff size={18} />, onClick: fx('notch'), disabled: !hasAudio, title: 'Hum removal' },
           { label: 'DC Offset', icon: <Baseline size={18} />, onClick: fx('dc'), disabled: !hasAudio },
           { label: 'De-clip', icon: <Spline size={18} />, onClick: fx('declip'), disabled: !hasAudio },
+          { label: 'Remove Echo', icon: <EarOff size={18} />, onClick: fx('dereverb'), disabled: !hasAudio, title: 'Dry out room echo' },
+          { label: 'Breaths', icon: <Speech size={18} />, onClick: fx('breaths'), disabled: !hasAudio, title: 'Turn down breaths between words' },
+          { label: 'Mic Pops', icon: <CircleOff size={18} />, onClick: fx('pops'), disabled: !hasAudio, title: 'Soften “p” and “b” thumps' },
           { label: 'De-ess', icon: <Wind size={18} />, onClick: fx('deess'), disabled: !hasAudio },
           { label: 'Shorten Pauses', icon: <TimerOff size={18} />, onClick: fx('removeSilence'), disabled: !hasAudio, title: 'Remove silence / shorten long pauses' },
         ],

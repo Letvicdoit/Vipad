@@ -31,6 +31,8 @@ interface RecordingState {
   cancel: () => Promise<void>;
 }
 
+export const LOWER_INPUT = 'Turn down the microphone or mixer level (on Windows: Sound settings → Input), not the volume in Vipad.';
+
 let guard: RecordingGuard | null = null;
 let seq = 1;
 
@@ -187,6 +189,7 @@ export const useRecording = create<RecordingState>((set, get) => ({
       }
       if (useSettings.getState().autoSaveRecordings) saveToLibrary(Math.random().toString(36).slice(2, 10), name, audio).catch(() => undefined);
       st.toast(`Recorded ${formatTime(length(audio) / audio.sampleRate)}`, 'success');
+      if (r.overload > 0.0005) st.toast(`This take was recorded too loud, so ${r.overload < 0.01 ? 'parts' : `${Math.round(r.overload * 100)}%`} of it is distorted. ${LOWER_INPUT} Aim for peaks around −12 dB.`, 'error');
     } finally {
       void guard?.done();
       guard = null;
