@@ -12,6 +12,17 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(s);
 }
 
+/** Write a file the user picked, piece by piece so progress can be shown. */
+export async function writeToHandle(handle: FileSystemFileHandle, data: Blob, onProgress?: (p: number) => void): Promise<void> {
+  const PIECE = 8 * 1024 * 1024;
+  const w = await handle.createWritable();
+  for (let at = 0; at < data.size; at += PIECE) {
+    await w.write(data.slice(at, at + PIECE));
+    onProgress?.(Math.min(1, (at + PIECE) / data.size));
+  }
+  await w.close();
+}
+
 /** Save/share a generated file in the best way for the current platform. */
 export async function saveFile(data: Blob, filename: string): Promise<'downloaded' | 'shared' | 'saved'> {
   if (isNative()) {

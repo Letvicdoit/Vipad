@@ -66,6 +66,8 @@ interface EditorState {
   clipboard: AudioData | null;
   dialog: DialogState;
   busy: string | null;
+  /** How far the busy work is, 0..1. Null when that is not known. */
+  progress: number | null;
   toasts: Toast[];
   loop: boolean;
   followPlayhead: boolean;
@@ -176,6 +178,7 @@ export const useEditor = create<EditorState>((set, get) => {
     clipboard: null,
     dialog: null,
     busy: null,
+    progress: null,
     toasts: [],
     loop: false,
     followPlayhead: true,
@@ -360,10 +363,10 @@ export const useEditor = create<EditorState>((set, get) => {
       const profile = get().noiseProfile;
       if (e.needsProfile && !profile) return get().toast('Grab a noise sample first: select a section with only background noise, then Restore → Grab Noise Sample.', 'info');
       const range = targetRange(d);
-      set((s) => ({ busy: `Applying ${e.name}…`, lastParams: { ...s.lastParams, [effectId]: params } }));
+      set((s) => ({ busy: `Applying ${e.name}…`, progress: null, lastParams: { ...s.lastParams, [effectId]: params } }));
       player.stop();
       try {
-        const processed = await runEffect(effectId, B.slice(d.audio, range), params, { onProgress: (p) => set({ busy: `Applying ${e.name}… ${Math.round(p * 100)}%` }), profile: profile ? B.resample(B.matchChannels(profile, d.audio.channels.length), d.audio.sampleRate) : undefined });
+        const processed = await runEffect(effectId, B.slice(d.audio, range), params, { onProgress: (p) => setBusy(`Applying ${e.name}…`, p), profile: profile ? B.resample(B.matchChannels(profile, d.audio.channels.length), d.audio.sampleRate) : undefined });
         // doc may have changed meanwhile
         const cur = get().docs.find((x) => x.id === d.id);
         if (!cur || cur.version !== d.version) throw new Error('Document changed while processing');
@@ -384,7 +387,7 @@ export const useEditor = create<EditorState>((set, get) => {
       } catch (err) {
         get().toast(`${e.name} failed: ${(err as Error).message}`, 'error');
       } finally {
-        set({ busy: null });
+        setBusy(null);
       }
     },
 
@@ -570,3 +573,10 @@ export const useEditor = create<EditorState>((set, get) => {
     setFollow: (followPlayhead) => set({ followPlayhead }),
   };
 });
+
+/** Show what the app is working on, with a progress bar when `progress` (0..1) is known. Null hides it. */
+export function setBusy(busy: string | null, progress: number | null = null) {
+  const p = busy === null || progress === null ? null : Math.round(progress * 100) / 100;
+  const s = useEditor.getState();
+  if (s.busy !== busy || s.progress !== p) useEditor.setState({ busy, progress: p }); // whole percents only: encoders report far more often
+}

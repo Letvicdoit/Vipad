@@ -104,23 +104,24 @@ export async function availableFormats(): Promise<ExportFormat[]> {
 }
 
 /** Apply channel layout + sample rate exactly as the file will be written. */
-export function prepareExport(src: AudioData, o: ExportOptions): AudioData {
+export function prepareExport(src: AudioData, o: ExportOptions, onProgress?: (p: number) => void): AudioData {
   let a = src;
   const ch = effectiveChannels(src, o);
   if (ch === 1 && a.channels.length !== 1) a = toMono(a);
   else if (ch === 2 && a.channels.length !== 2) a = toStereo(a);
   const rate = effectiveRate(src.sampleRate, o);
-  if (rate !== a.sampleRate) a = resampleHQ(a, rate);
+  if (rate !== a.sampleRate) a = resampleHQ(a, rate, onProgress);
   return a;
 }
 
-function encodeRaw(a: AudioData, bits: number): Uint8Array {
+function encodeRaw(a: AudioData, bits: number, onProgress?: (p: number) => void): Uint8Array {
   const n = length(a), ch = a.channels.length, bps = bits / 8;
   const out = new Uint8Array(n * ch * bps);
   const v = new DataView(out.buffer);
   const ints = bits === 16 ? a.channels.map((c) => quantize(c, 16)) : null;
   let o = 0;
   for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++) {
+    if (onProgress && c === 0 && i % 262144 === 0) onProgress(i / n);
     if (ints) v.setInt16(o, ints[c][i], true);
     else v.setFloat32(o, a.channels[c][i], true);
     o += bps;
@@ -144,25 +145,28 @@ export async function renderExport(src: AudioData, o: ExportOptions, onProgress?
   const f = FORMATS[o.format];
   const { bits, encoding } = effectiveDepth(o);
   const isFloat = !f.bitrates && bits === 32;
-  const prepared = prepareExport(src, o);
+  // changing the sample rate is a slow step of its own: give it the first part of the progress
+  const first = effectiveRate(src.sampleRate, o) === src.sampleRate ? 0 : 0.4;
+  const prepared = prepareExport(src, o, onProgress && ((p) => onProgress(p * first)));
+  const onEncode = onProgress && ((p: number) => onProgress(first + p * (1 - first)));
   const { audio: a, reducedDb } = isFloat ? { audio: prepared, reducedDb: 0 } : fitPeaks(prepared);
   const kbps = effectiveBitrate(o);
   const tags = o.tags ?? {};
   let bytes: Uint8Array;
   switch (o.format) {
     case 'mp3': {
-      const mp3 = encodeMp3(a, kbps, onProgress);
+      const mp3 = encodeMp3(a, kbps, onEncode);
       bytes = hasTags(tags) ? concatBytes([id3v2(tags), mp3]) : mp3;
       break;
     }
-    case 'wav': bytes = new Uint8Array(encodeWav(a, bits as WavBitDepth, true, { encoding, tags })); break;
-    case 'flac': bytes = encodeFlac(a, bits as 16 | 24, tags); break;
-    case 'aiff': bytes = encodeAiff(a, bits as 8 | 16 | 24, tags); break;
-    case 'au': bytes = encodeAu(a, encoding === 'ulaw' ? 'ulaw' : (bits as 16 | 24 | 32), tags); break;
-    case 'raw': bytes = encodeRaw(a, bits); break;
-    case 'ogg': bytes = await encodeOggOpus(a, kbps * 1000, tags, onProgress); break;
-    case 'webm': bytes = await encodeWebmOpus(a, kbps * 1000, onProgress); break;
-    case 'm4a': bytes = await encodeM4a(a, kbps * 1000, onProgress); break;
+    case 'wav': bytes = new Uint8Array(encodeWav(a, bits as WavBitDepth, true, { encoding, tags, onProgress: onEncode })); break;
+    case 'flac': bytes = encodeFlac(a, bits as 16 | 24, tags, onEncode); break;
+    case 'aiff': bytes = encodeAiff(a, bits as 8 | 16 | 24, tags, onEncode); break;
+    case 'au': bytes = encodeAu(a, encoding === 'ulaw' ? 'ulaw' : (bits as 16 | 24 | 32), tags, onEncode); break;
+    case 'raw': bytes = encodeRaw(a, bits, onEncode); break;
+    case 'ogg': bytes = await encodeOggOpus(a, kbps * 1000, tags, onEncode); break;
+    case 'webm': bytes = await encodeWebmOpus(a, kbps * 1000, onEncode); break;
+    case 'm4a': bytes = await encodeM4a(a, kbps * 1000, onEncode); break;
   }
   return { blob: new Blob([bytes as BlobPart], { type: f.mime }), ext: f.ext, audio: a, reducedDb };
 }

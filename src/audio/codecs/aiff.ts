@@ -19,7 +19,7 @@ function readExtended(v: DataView, o: number): number {
   return (hi * 2 ** -31 + lo * 2 ** -63) * 2 ** exp;
 }
 
-export function encodeAiff(a: AudioData, bitDepth: 8 | 16 | 24 = 16, tags: Tags = {}): Uint8Array {
+export function encodeAiff(a: AudioData, bitDepth: 8 | 16 | 24 = 16, tags: Tags = {}, onProgress?: (p: number) => void): Uint8Array {
   const n = length(a), ch = a.channels.length, bps = bitDepth / 8;
   const ints = a.channels.map((c) => quantize(c, bitDepth, bitDepth < 24));
   const comm = new DataView(new ArrayBuffer(26));
@@ -32,6 +32,7 @@ export function encodeAiff(a: AudioData, bitDepth: 8 | 16 | 24 = 16, tags: Tags 
   sv.setUint32(0, 0x53534e44); sv.setUint32(4, 8 + dataLen);
   let o = 16;
   for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++) {
+    if (onProgress && c === 0 && i % 262144 === 0) onProgress(i / n);
     const s = ints[c][i];
     if (bitDepth === 8) sv.setInt8(o, s);
     else if (bitDepth === 16) sv.setInt16(o, s);

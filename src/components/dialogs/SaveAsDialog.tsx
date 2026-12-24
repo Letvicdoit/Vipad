@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { FilePenLine } from 'lucide-react';
 import { Modal } from './Modal';
-import { useEditor } from '../../store/editor';
+import { useEditor, setBusy } from '../../store/editor';
 import { useSettings } from '../../store/settings';
 import { length } from '../../audio/buffer';
-import { ExportFormat, ExportOptions, FORMATS, FORMAT_ORDER, estimateSize, renderExport } from '../../audio/exporter';
+import { ExportFormat, ExportOptions, FORMATS, FORMAT_ORDER, estimateSize } from '../../audio/exporter';
+import { encodeAudio } from '../../audio/runExport';
 import { formatBytes } from '../../app/format';
 import { saveAudioAs, saveCurrent } from '../../app/files';
-import { QualityField, tooLoudNote, useFormats } from './ExportDialog';
+import { ENCODED, QualityField, tooLoudNote, useFormats } from './ExportDialog';
 
 /** Save As: pick a name and a type, either a Vipad project (keeps everything editable) or an audio file. */
 export function SaveAsDialog() {
@@ -26,24 +27,25 @@ export function SaveAsDialog() {
   const groups = [...new Set(FORMAT_ORDER.map((x) => FORMATS[x].group))];
 
   const save = async () => {
+    if (f && useEditor.getState().busy) return st.toast('Please wait until the current work is finished.', 'info');
     close();
     if (!f) return saveCurrent(true, name);
     let reduced = 0;
     try {
       const saved = await saveAudioAs(name, f, async () => {
-        useEditor.setState({ busy: `Encoding ${f.label}…` });
-        await new Promise((r) => setTimeout(r, 30)); // let the message appear before encoding starts
-        const { blob, reducedDb } = await renderExport(doc.audio, { ...o, tags: { title: name } }, (p) => useEditor.setState({ busy: `Encoding ${f.label}… ${Math.round(p * 100)}%` }));
+        setBusy(`Saving ${f.label}…`, 0);
+        await new Promise((r) => setTimeout(r, 30)); // let the bar appear before encoding starts
+        const { blob, reducedDb } = await encodeAudio(doc.audio, { ...o, tags: { title: name } }, (p) => setBusy(`Saving ${f.label}…`, p * ENCODED));
         reduced = reducedDb;
         return blob;
-      });
+      }, (p) => setBusy(`Saving ${f.label}…`, ENCODED + p * (1 - ENCODED)));
       if (!saved) return;
       st.toast(`Saved ${saved}`, 'success');
       if (reduced) st.toast(tooLoudNote(reduced), 'info');
     } catch (e) {
       st.toast(`Save failed: ${(e as Error).message}`, 'error');
     } finally {
-      useEditor.setState({ busy: null });
+      setBusy(null);
     }
   };
 

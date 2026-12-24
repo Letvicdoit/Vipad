@@ -1,4 +1,6 @@
 import { runEffect } from '../../audio/runEffect';
+import { encodeAudio } from '../../audio/runExport';
+import { ProgressBar } from '../ProgressBar';
 import { useEffect, useState } from 'react';
 import { FilePlus2, Keyboard, Library, Trash2, FolderOpen, Layers, Info, Upload } from 'lucide-react';
 import { Modal } from './Modal';
@@ -7,7 +9,7 @@ import { createSilence } from '../../audio/buffer';
 import { listLibrary, loadFromLibrary, deleteFromLibrary, LibraryItem } from '../../audio/library';
 import { formatTime, modKey } from '../../app/format';
 import { EFFECTS, EFFECTS_BY_ID, defaultParams } from '../../audio/effects';
-import { renderExport, ExportOptions, RateField, ChannelsField, FormatSelect, useFormats } from './ExportDialog';
+import { ExportOptions, RateField, ChannelsField, FormatSelect, useFormats } from './ExportDialog';
 import { openExportFolder } from '../../app/exportFolder';
 import { ExportFolderField } from '../ExportFolderField';
 import { useSettings } from '../../store/settings';
@@ -209,6 +211,7 @@ export function BatchDialog() {
   const [channels, setChannels] = useState<ExportOptions['channels']>('keep');
   const [rate, setRate] = useState<ExportOptions['sampleRate']>('keep');
   const [progress, setProgress] = useState<string | null>(null);
+  const [done, setDone] = useState(0);
   const run = async () => {
     const st = useEditor.getState();
     let ok = 0;
@@ -220,11 +223,14 @@ export function BatchDialog() {
     }
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
+      const at = (p: number) => setDone(Math.round(((i + p) / files.length) * 100) / 100);
+      at(0);
       setProgress(`Processing ${i + 1} of ${files.length}: ${f.name}`);
       try {
         let a = await decodeFile(f);
-        if (effect !== 'none') a = await runEffect(effect, a, defaultParams(EFFECTS_BY_ID[effect]));
-        const { blob, ext } = await renderExport(a, { format: fmt, bitDepth: 16, bitrate: 192, sampleRate: rate, channels });
+        if (effect !== 'none') a = await runEffect(effect, a, defaultParams(EFFECTS_BY_ID[effect]), { onProgress: (p) => at(p / 2) });
+        const half = effect === 'none' ? 0 : 0.5;
+        const { blob, ext } = await encodeAudio(a, { format: fmt, bitDepth: 16, bitrate: 192, sampleRate: rate, channels }, (p) => at(half + p * (1 - half)));
         await save(blob, `${f.name.replace(/\.[^.]+$/, '')}-vipad.${ext}`);
         ok++;
       } catch (e) {
@@ -272,6 +278,7 @@ export function BatchDialog() {
         </div>
         <ExportFolderField />
         {progress && <p className="muted" role="status">{progress}</p>}
+        {progress && <ProgressBar value={done} label="Batch progress" />}
       </div>
     </Modal>
   );

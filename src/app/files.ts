@@ -6,13 +6,13 @@
  *  - Other browsers: Save downloads the .vipad file.
  *  - Android / iOS: saved to Documents/Vipad (Save As opens the share sheet).
  */
-import { useEditor, Doc } from '../store/editor';
+import { useEditor, setBusy, Doc } from '../store/editor';
 import { useMultitrack } from '../store/multitrack';
 import { useSettings } from '../store/settings';
 import { useRecording, isRecording } from '../store/recording';
 import { saveToLibrary } from '../audio/library';
 import { encodeProject, decodeProject, isProjectName, looksLikeProject, ProjectData, PROJECT_EXT } from './project';
-import { isNative, saveFile } from './platform';
+import { isNative, saveFile, writeToHandle } from './platform';
 import { CURRENT } from './updates';
 
 // ---------------------------------------------------------------- where each tab / session was saved
@@ -38,16 +38,28 @@ const safeName = (n: string) => (n.trim() || 'Untitled').replace(/[\\/:*?"<>|]+/
 const baseName = (file: string) => file.replace(/^.*[\\/]/, '').replace(/\.vipad$/i, '');
 const uid = () => Math.random().toString(36).slice(2, 10);
 
-/** Write bytes to the linked file, or ask where to save. Returns the new link, or null if the user cancelled. */
-async function writeProject(bytes: Uint8Array, name: string, link: Link | null, saveAs: boolean): Promise<Link | null> {
+/** Packing the audio is most of a save. Writing the file is the rest. */
+const PACKED = 0.9;
+
+/** Pack a project into the linked file, or ask where to save first. Returns the new link, or null if the user cancelled. */
+async function writeProject(project: ProjectData, name: string, link: Link | null, saveAs: boolean): Promise<Link | null> {
   const file = `${safeName(name)}${PROJECT_EXT}`;
+  const show = (p: number) => setBusy(`Saving ${file}…`, p);
+  const pack = async () => {
+    show(0);
+    await new Promise((r) => setTimeout(r, 30)); // let the bar appear before the work starts
+    return encodeProject(project, CURRENT, (p) => show(p * PACKED));
+  };
   const d = desktop();
   if (d) {
-    const res = await d.save({ defaultName: file, data: bytes, path: !saveAs && link?.kind === 'path' ? link.path : undefined });
+    const path = !saveAs && link?.kind === 'path' ? link.path : await d.ask({ defaultName: file, type: { name: 'Vipad project', ext: 'vipad' } });
+    if (!path) return null;
+    const res = await d.save({ defaultName: file, data: await pack(), path });
     return res && { kind: 'path', path: res.path, name: res.name };
   }
   if (isNative()) {
     const { Filesystem, Directory } = await import('@capacitor/filesystem');
+    const bytes = await pack();
     const target = !saveAs && link?.kind === 'native' ? link.name : file;
     if (saveAs) {
       await saveFile(new Blob([bytes as BlobPart], { type: 'application/x-vipad' }), file);
@@ -69,12 +81,11 @@ async function writeProject(bytes: Uint8Array, name: string, link: Link | null, 
         throw e;
       }
     }
-    const w = await handle.createWritable();
-    await w.write(bytes as BlobPart);
-    await w.close();
+    const bytes = await pack();
+    await writeToHandle(handle, new Blob([bytes as BlobPart]), (p) => show(PACKED + p * (1 - PACKED)));
     return { kind: 'handle', handle, name: handle.name };
   }
-  await saveFile(new Blob([bytes as BlobPart], { type: 'application/x-vipad' }), file);
+  await saveFile(new Blob([(await pack()) as BlobPart], { type: 'application/x-vipad' }), file);
   return { kind: 'native', name: file };
 }
 
@@ -96,6 +107,7 @@ async function guarded(fn: () => Promise<void>) {
     useEditor.getState().toast(`Save failed: ${(e as Error).message}`, 'error');
   } finally {
     saving = false;
+    setBusy(null);
   }
 }
 
@@ -106,8 +118,7 @@ export function saveCurrent(saveAs = false, asName?: string): Promise<void> {
     const ed = useEditor.getState();
     const d = ed.active();
     if (!d) return ed.toast('Nothing to save yet — record or open some audio first.', 'info');
-    const bytes = await encodeProject({ kind: 'file', docs: [docToProject(d)], session: null, activeIndex: 0 }, CURRENT);
-    const link = await writeProject(bytes, asName ?? d.name, links.get(d.id) ?? null, saveAs);
+    const link = await writeProject({ kind: 'file', docs: [docToProject(d)], session: null, activeIndex: 0 }, asName ?? d.name, links.get(d.id) ?? null, saveAs);
     if (!link) return;
     links.set(d.id, link);
     const newName = baseName(link.name);
@@ -127,7 +138,7 @@ export function saveAs(): void {
 }
 
 /** Ask where to save an audio file and write it. Returns the file name, or null if the user cancelled. */
-export async function saveAudioAs(fileName: string, fmt: { label: string; ext: string; mime: string }, render: () => Promise<Blob>): Promise<string | null> {
+export async function saveAudioAs(fileName: string, fmt: { label: string; ext: string; mime: string }, render: () => Promise<Blob>, onWrite?: (p: number) => void): Promise<string | null> {
   const file = `${safeName(fileName)}.${fmt.ext}`;
   const d = desktop();
   if (d) {
@@ -147,10 +158,7 @@ export async function saveAudioAs(fileName: string, fmt: { label: string; ext: s
       if ((e as DOMException).name === 'AbortError') return null;
       throw e;
     }
-    const blob = await render();
-    const w = await handle.createWritable();
-    await w.write(blob);
-    await w.close();
+    await writeToHandle(handle, await render(), onWrite);
     return handle.name;
   }
   await saveFile(await render(), file);
@@ -163,8 +171,7 @@ export function saveSession(saveAs = false): Promise<void> {
     const ed = useEditor.getState();
     const session = useMultitrack.getState().session;
     if (!session.tracks.length) return ed.toast('Add a track before saving the multitrack session.', 'info');
-    const bytes = await encodeProject({ kind: 'session', docs: [], session, activeIndex: 0 }, CURRENT);
-    const link = await writeProject(bytes, linkOf(SESSION_KEY) ? baseName(linkOf(SESSION_KEY)!.name) : 'Multitrack session', links.get(SESSION_KEY) ?? null, saveAs);
+    const link = await writeProject({ kind: 'session', docs: [], session, activeIndex: 0 }, linkOf(SESSION_KEY) ? baseName(linkOf(SESSION_KEY)!.name) : 'Multitrack session', links.get(SESSION_KEY) ?? null, saveAs);
     if (!link) return;
     links.set(SESSION_KEY, link);
     ed.toast(`Saved ${link.name.replace(/^.*[\\/]/, '')} — ${where(link)}`, 'success');
@@ -178,8 +185,7 @@ export function saveAllAsProject(): Promise<void> {
     const session = useMultitrack.getState().session;
     if (!ed.docs.length && !session.tracks.length) return ed.toast('Nothing to save yet.', 'info');
     const activeIndex = Math.max(0, ed.docs.findIndex((d) => d.id === ed.activeId));
-    const bytes = await encodeProject({ kind: 'project', docs: ed.docs.map(docToProject), session: session.tracks.length ? session : null, activeIndex }, CURRENT);
-    const link = await writeProject(bytes, 'Vipad project', null, true);
+    const link = await writeProject({ kind: 'project', docs: ed.docs.map(docToProject), session: session.tracks.length ? session : null, activeIndex }, 'Vipad project', null, true);
     if (!link) return;
     useEditor.setState((s) => ({ docs: s.docs.map((x) => ({ ...x, dirty: false })) }));
     ed.toast(`Saved ${ed.docs.length} file${ed.docs.length === 1 ? '' : 's'} as ${link.name.replace(/^.*[\\/]/, '')} — ${where(link)}`, 'success');

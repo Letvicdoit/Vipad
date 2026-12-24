@@ -1,6 +1,7 @@
 import { X, CheckCircle2, AlertTriangle, Info, Mic, FolderOpen, AudioLines, Loader2 } from 'lucide-react';
 import { useEditor } from '../store/editor';
 import { Logo } from './Logo';
+import { ProgressBar } from './ProgressBar';
 import { useSettings } from '../store/settings';
 import { useRecording, newRecordingTab } from '../store/recording';
 import { Plus } from 'lucide-react';
@@ -60,11 +61,16 @@ export function DocTabs() {
 export function Toasts() {
   const toasts = useEditor((s) => s.toasts);
   const busy = useEditor((s) => s.busy);
+  const progress = useEditor((s) => s.progress);
   return (
     <div className="toasts" aria-live="polite" role="status">
       {busy && (
         <div className="toast toast-busy" data-testid="busy">
-          <Loader2 size={16} className="spin" /> {busy}
+          <Loader2 size={16} className="spin" />
+          <div className="busy-body">
+            <span>{busy}</span>
+            {progress !== null && <ProgressBar value={progress} label={busy} />}
+          </div>
         </div>
       )}
       {toasts.map((t) => (

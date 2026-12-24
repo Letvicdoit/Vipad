@@ -254,6 +254,11 @@ kbd { font-family: var(--font-mono); font-size: 11.5px; background: var(--surfac
 .toast-error { border-color: rgba(255, 92, 92, .5); }
 .toast-error svg { color: var(--danger); }
 .toast-busy svg { color: var(--lime); }
+.busy-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.progress { display: flex; align-items: center; gap: 10px; min-width: 240px; }
+.progress-track { flex: 1; height: 6px; border-radius: 3px; background: var(--surface-4); overflow: hidden; }
+.progress-fill { height: 100%; border-radius: 3px; background: var(--lime); transition: width .15s linear; }
+.progress-pct { min-width: 4ch; text-align: right; font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 

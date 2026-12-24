@@ -1,22 +1,23 @@
 import { useState } from 'react';
 import { Download, AlertTriangle } from 'lucide-react';
 import { Modal } from './Modal';
-import { useEditor } from '../../store/editor';
+import { useEditor, setBusy } from '../../store/editor';
 import { length, slice } from '../../audio/buffer';
 import { WavBitDepth } from '../../audio/wav';
 import { formatBytes, formatTime } from '../../app/format';
+import { encodeAudio } from '../../audio/runExport';
 import { openExportFolder } from '../../app/exportFolder';
 import { ExportFolderField } from '../ExportFolderField';
 import { useSettings } from '../../store/settings';
 import {
-  ExportOptions, ExportFormat, renderExport, estimateSize, effectiveRate, effectiveChannels, effectiveDepth, effectiveBitrate, isValidRate,
+  ExportOptions, ExportFormat, estimateSize, effectiveRate, effectiveChannels, effectiveDepth, effectiveBitrate, isValidRate,
   MIN_RATE, MAX_RATE, RATE_PRESETS, FORMATS, FORMAT_ORDER, availableFormats,
 } from '../../audio/exporter';
 import { Tags } from '../../audio/codecs/tags';
 import { useEffect } from 'react';
 
 export type { ExportFormat, ExportOptions } from '../../audio/exporter';
-export { renderExport, estimateSize } from '../../audio/exporter';
+export { estimateSize } from '../../audio/exporter';
 
 const khz = (hz: number) => `${(hz / 1000).toLocaleString(undefined, { maximumFractionDigits: 3 })} kHz`;
 
@@ -121,6 +122,8 @@ export function FormatSelect({ value, onChange, formats }: { value: ExportFormat
   );
 }
 
+/** Encoding is most of an export. Writing the file is the rest. */
+export const ENCODED = 0.95;
 export const tooLoudNote = (reducedDb: number) => `The audio went over the 0 dB limit, so the saved file was turned down ${reducedDb.toFixed(1)} dB to avoid distortion.`;
 
 const DEPTH_LABEL: Record<number, string> = { 8: '8-bit', 16: '16-bit (CD quality)', 24: '24-bit (studio)', 32: '32-bit float' };
@@ -206,6 +209,7 @@ export function ExportDialog() {
 
   const doExport = async () => {
     const st = useEditor.getState();
+    if (st.busy) return st.toast('Please wait until the current work is finished.', 'info');
     let save;
     try {
       save = await openExportFolder();
@@ -213,18 +217,19 @@ export function ExportDialog() {
       return st.toast((e as Error).message, 'error'); // the dialog stays open to pick another folder
     }
     close();
-    useEditor.setState({ busy: `Encoding ${f.label} · ${outCh === 1 ? 'mono' : 'stereo'} · ${khz(outRate)}…` });
+    const doing = `Exporting ${f.label} · ${outCh === 1 ? 'mono' : 'stereo'} · ${khz(outRate)}…`;
+    setBusy(doing, 0);
     await new Promise((r) => setTimeout(r, 30));
     try {
-      const { blob, ext, reducedDb } = await renderExport(src, o, (p) => useEditor.setState({ busy: `Encoding ${f.label}… ${Math.round(p * 100)}%` }));
+      const { blob, ext, reducedDb } = await encodeAudio(src, o, (p) => setBusy(doing, p * ENCODED));
       const file = `${(name || 'vipad-audio').replace(/[\\/:*?"<>|]/g, '_')}.${ext}`;
-      const done = await save(blob, file);
+      const done = await save(blob, file, (p) => setBusy(doing, ENCODED + p * (1 - ENCODED)));
       st.toast(`${done} · ${outCh === 1 ? 'mono' : 'stereo'} · ${khz(outRate)}`, 'success');
       if (reducedDb) st.toast(tooLoudNote(reducedDb), 'info');
     } catch (e) {
       st.toast(`Export failed: ${(e as Error).message}`, 'error');
     } finally {
-      useEditor.setState({ busy: null });
+      setBusy(null);
     }
   };
 

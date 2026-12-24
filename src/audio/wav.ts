@@ -5,7 +5,7 @@ import { Tags, hasTags, riffInfo } from './codecs/tags';
 export type WavBitDepth = 8 | 16 | 24 | 32;
 
 /** Encode WAV: PCM 8/16/24-bit, 32-bit float, or 8-bit µ-law / A-law; optional LIST/INFO metadata. TPDF dither for integer PCM. */
-export function encodeWav(a: AudioData, bitDepth: WavBitDepth = 16, dither = true, opts: { encoding?: 'pcm' | 'ulaw' | 'alaw'; tags?: Tags } = {}): ArrayBuffer {
+export function encodeWav(a: AudioData, bitDepth: WavBitDepth = 16, dither = true, opts: { encoding?: 'pcm' | 'ulaw' | 'alaw'; tags?: Tags; onProgress?: (p: number) => void } = {}): ArrayBuffer {
   const numCh = a.channels.length;
   const n = length(a);
   const enc = opts.encoding ?? 'pcm';
@@ -47,6 +47,7 @@ export function encodeWav(a: AudioData, bitDepth: WavBitDepth = 16, dither = tru
   const maxInt = Math.pow(2, bits - 1) - 1;
   const ditherAmp = dither && !isFloat && !g711 ? 1 / (maxInt + 1) : 0;
   for (let i = 0; i < n; i++) {
+    if (opts.onProgress && i % 262144 === 0) opts.onProgress(i / n);
     for (let ch = 0; ch < numCh; ch++) {
       let s = a.channels[ch][i];
       if (enc === 'ulaw') v.setUint8(o, linearToUlaw(s));

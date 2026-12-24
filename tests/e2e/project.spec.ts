@@ -94,6 +94,36 @@ test.describe('.vipad project files', () => {
     expect((await writes(page)).at(-1)).toMatchObject({ name: 'Tone.vipad', head: 'VIPADPRJ' });
   });
 
+  test('saving shows a progress bar that moves while the app keeps working', async ({ page }) => {
+    await fakeSavePicker(page);
+    await openApp(page);
+    // a minute of noise: long enough to watch, and it does not compress to nothing
+    await page.evaluate(() => {
+      const make = () => { const c = new Float32Array(48000 * 60); for (let i = 0; i < c.length; i++) c[i] = Math.random() * 0.5 - 0.25; return c; };
+      (window as any).__vipad.getState().newDoc('Long', { sampleRate: 48000, channels: [make(), make()] });
+      const w = window as any;
+      w.__seen = [];
+      const look = () => {
+        const v = document.querySelector('[data-testid=progress]')?.getAttribute('aria-valuenow');
+        if (v != null && w.__seen.at(-1) !== Number(v)) w.__seen.push(Number(v));
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    for (const type of ['vipad', 'mp3', 'wav']) {
+      await page.evaluate(() => { (window as any).__seen = []; });
+      const n = (await writes(page)).length;
+      await page.keyboard.press('Control+Shift+S');
+      await page.getByTestId('save-as-type').selectOption(type);
+      await page.getByTestId('save-as-confirm').click();
+      await expect.poll(() => writes(page), { timeout: 60_000 }).toHaveLength(n + 1);
+      await expect(page.getByTestId('busy')).toHaveCount(0);
+      const seen = await page.evaluate(() => (window as any).__seen as number[]);
+      expect(seen.length, `${type}: ${seen}`).toBeGreaterThan(3);
+      expect([...seen].sort((a, b) => a - b), type).toEqual(seen);
+    }
+  });
+
   test('Save As writes other audio formats under the chosen name', async ({ page }) => {
     await fakeSavePicker(page);
     await openApp(page);

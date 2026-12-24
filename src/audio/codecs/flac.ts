@@ -118,7 +118,7 @@ function writeUtf8Num(w: BitWriter, v: number) {
   for (const b of bytes) w.bits(b, 8);
 }
 
-export function encodeFlac(a: AudioData, bitDepth: 16 | 24 = 16, tags: Tags = {}): Uint8Array {
+export function encodeFlac(a: AudioData, bitDepth: 16 | 24 = 16, tags: Tags = {}, onProgress?: (p: number) => void): Uint8Array {
   if (a.sampleRate < 1 || a.sampleRate > 655350) throw new Error('FLAC supports sample rates up to 655,350 Hz');
   const n = length(a);
   const chs = Math.min(8, a.channels.length);
@@ -143,6 +143,7 @@ export function encodeFlac(a: AudioData, bitDepth: 16 | 24 = 16, tags: Tags = {}
   for (let off = 0; off < n || (n === 0 && frame === 0); off += BLOCK, frame++) {
     const len = Math.min(BLOCK, n - off);
     if (len <= 0) break;
+    if (onProgress && frame % 64 === 0) onProgress(off / n);
     const blk = ints.map((c) => c.subarray(off, off + len));
     // choose channel decorrelation for stereo
     let assign = chs - 1;

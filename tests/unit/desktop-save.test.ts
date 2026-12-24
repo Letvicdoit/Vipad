@@ -68,7 +68,8 @@ it('Save As asks once, before writing, and adds the right extension', async () =
 
 it('a project keeps saving to the same file without asking again', async () => {
   saveTo = join(dirs.documents, 'Talk');
-  const first = await call('vipad:file-save', { defaultName: 'Talk.vipad', data });
+  const chosen = await call('vipad:file-ask', { defaultName: 'Talk.vipad', type: { name: 'Vipad project', ext: 'vipad' } });
+  const first = await call('vipad:file-save', { defaultName: 'Talk.vipad', path: chosen, data });
   expect(first.name).toBe('Talk.vipad');
   await call('vipad:file-save', { defaultName: 'Talk.vipad', path: first.path, data });
   expect(dialogs).toBe(1);

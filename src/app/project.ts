@@ -60,14 +60,34 @@ interface Header {
 
 const littleEndian = new Uint8Array(new Float32Array([1]).buffer)[3] === 0x3f;
 
-async function gzip(bytes: Uint8Array, mode: 'compress' | 'decompress'): Promise<Uint8Array> {
+/** Hand out bytes piece by piece as they are used up, pausing now and then so the window can redraw. */
+function inPieces(bytes: Uint8Array, onProgress: (p: number) => void): ReadableStream<Uint8Array> {
+  const PIECE = 256 * 1024;
+  let at = 0;
+  let drawn = performance.now();
+  return new ReadableStream<Uint8Array>({
+    async pull(c) {
+      onProgress(at / bytes.length);
+      if (at >= bytes.length) return c.close();
+      if (performance.now() - drawn > 50) {
+        await new Promise((r) => setTimeout(r, 0));
+        drawn = performance.now();
+      }
+      c.enqueue(bytes.subarray(at, at + PIECE));
+      at = Math.min(bytes.length, at + PIECE);
+    },
+  }, { highWaterMark: 0 });
+}
+
+async function gzip(bytes: Uint8Array, mode: 'compress' | 'decompress', onProgress?: (p: number) => void): Promise<Uint8Array> {
   const Ctor = mode === 'compress' ? globalThis.CompressionStream : globalThis.DecompressionStream;
-  const stream = new Blob([bytes as BlobPart]).stream().pipeThrough(new Ctor('gzip') as unknown as ReadableWritablePair<Uint8Array, Uint8Array>);
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  const source = onProgress ? inPieces(bytes, onProgress) : (new Blob([bytes as BlobPart]).stream() as ReadableStream<Uint8Array>);
+  const stream = source.pipeThrough(new Ctor('gzip') as unknown as ReadableWritablePair<Uint8Array, Uint8Array>);
+  return new Uint8Array(await new Response(stream as unknown as BodyInit).arrayBuffer());
 }
 
 /** Serialise a project to the .vipad binary format. */
-export async function encodeProject(p: ProjectData, appVersion = ''): Promise<Uint8Array> {
+export async function encodeProject(p: ProjectData, appVersion = '', onProgress?: (p: number) => void): Promise<Uint8Array> {
   if (!littleEndian) throw new Error('Saving projects needs a little-endian device');
   const blobs: Float32Array[] = [];
   let offset = 0;
@@ -108,7 +128,7 @@ export async function encodeProject(p: ProjectData, appVersion = ''): Promise<Ui
     at += b.byteLength;
   }
   const canZip = typeof globalThis.CompressionStream === 'function';
-  const body = canZip ? await gzip(payload, 'compress') : payload;
+  const body = canZip ? await gzip(payload, 'compress', onProgress) : payload;
   const out = new Uint8Array(12 + body.length);
   out.set(new TextEncoder().encode(MAGIC), 0);
   out[8] = VERSION;

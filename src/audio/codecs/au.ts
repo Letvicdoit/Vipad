@@ -6,7 +6,7 @@ import { Tags, concatBytes } from './tags';
 
 export type AuEncoding = 'ulaw' | 16 | 24 | 32;
 
-export function encodeAu(a: AudioData, enc: AuEncoding = 16, tags: Tags = {}): Uint8Array {
+export function encodeAu(a: AudioData, enc: AuEncoding = 16, tags: Tags = {}, onProgress?: (p: number) => void): Uint8Array {
   const n = length(a), ch = a.channels.length;
   const code = enc === 'ulaw' ? 1 : enc === 16 ? 3 : enc === 24 ? 4 : 6;
   const bps = enc === 'ulaw' ? 1 : enc / 8;
@@ -21,6 +21,7 @@ export function encodeAu(a: AudioData, enc: AuEncoding = 16, tags: Tags = {}): U
   const ints = typeof enc === 'number' && enc < 32 ? a.channels.map((c) => quantize(c, enc, enc === 16)) : null;
   let o = hdr;
   for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++) {
+    if (onProgress && c === 0 && i % 262144 === 0) onProgress(i / n);
     if (enc === 'ulaw') v.setUint8(o, linearToUlaw(a.channels[c][i]));
     else if (enc === 32) v.setFloat32(o, a.channels[c][i]);
     else if (enc === 16) v.setInt16(o, ints![c][i]);

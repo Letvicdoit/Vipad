@@ -5,7 +5,7 @@ import { AudioData, length } from './buffer';
  * Downsampling: windowed-sinc (Blackman) low-pass at the new Nyquist, so content above it can't alias.
  * Upsampling: 4-point cubic Hermite interpolation (smooth, no new frequency content).
  */
-export function resampleHQ(a: AudioData, target: number): AudioData {
+export function resampleHQ(a: AudioData, target: number, onProgress?: (p: number) => void): AudioData {
   const src = a.sampleRate;
   if (src === target || length(a) === 0) return { sampleRate: target, channels: a.channels.map((c) => new Float32Array(c)) };
   const n = length(a);
@@ -14,10 +14,11 @@ export function resampleHQ(a: AudioData, target: number): AudioData {
   if (ratio < 1) {
     return {
       sampleRate: target,
-      channels: a.channels.map((c) => {
+      channels: a.channels.map((c, ch) => {
         const out = new Float32Array(outLen);
         const at = (i: number) => c[i < 0 ? 0 : i >= n ? n - 1 : i];
         for (let k = 0; k < outLen; k++) {
+          if (onProgress && k % 262144 === 0) onProgress((ch + k / outLen) / a.channels.length);
           const pos = k * ratio;
           const i = Math.floor(pos);
           const t = pos - i;
@@ -37,9 +38,10 @@ export function resampleHQ(a: AudioData, target: number): AudioData {
   const sinc = (x: number) => (x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x));
   return {
     sampleRate: target,
-    channels: a.channels.map((c) => {
+    channels: a.channels.map((c, ch) => {
       const out = new Float32Array(outLen);
       for (let k = 0; k < outLen; k++) {
+        if (onProgress && k % 65536 === 0) onProgress((ch + k / outLen) / a.channels.length);
         const center = k * ratio;
         const i0 = Math.ceil(center - half);
         const i1 = Math.floor(center + half);

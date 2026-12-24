@@ -5,7 +5,7 @@
  *  - Chrome / Edge: any folder, through the File System Access API. The handle is remembered in IndexedDB.
  *  - Other browsers and phones cannot write to a folder directly: normal download / share sheet.
  */
-import { isNative, saveFile } from './platform';
+import { isNative, saveFile, writeToHandle } from './platform';
 
 interface DesktopExport {
   folder: () => Promise<string>;
@@ -86,7 +86,7 @@ async function freeName(dir: Folder, name: string): Promise<string> {
   }
 }
 
-export type SaveExport = (blob: Blob, name: string) => Promise<string>;
+export type SaveExport = (blob: Blob, name: string, onProgress?: (p: number) => void) => Promise<string>;
 
 /**
  * Get ready to export. Call it straight from the click, before encoding: the browser may ask once per visit to
@@ -113,11 +113,9 @@ export async function openExportFolder(): Promise<SaveExport> {
   } catch {
     throw new Error(`The folder “${dir.name}” is missing. Choose the export folder again.`);
   }
-  return async (blob, name) => {
+  return async (blob, name, onProgress) => {
     const file = await freeName(dir, name);
-    const w = await (await dir.getFileHandle(file, { create: true })).createWritable();
-    await w.write(blob);
-    await w.close();
+    await writeToHandle(await dir.getFileHandle(file, { create: true }), blob, onProgress);
     return `Exported ${file} to ${dir.name}`;
   };
 }
