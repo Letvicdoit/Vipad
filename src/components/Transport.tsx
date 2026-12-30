@@ -5,6 +5,7 @@ import { player } from '../audio/player';
 import { length } from '../audio/buffer';
 import { formatTime, parseTime } from '../app/format';
 import { DbMeter } from './LiveRecording';
+import { MicVolume } from './MicVolume';
 import { useRecording } from '../store/recording';
 import { useSettings } from '../store/settings';
 import { useMultitrack } from '../store/multitrack';
@@ -180,6 +181,7 @@ export function Transport() {
       </div>
 
       <div className="tp-group tp-mix">
+        <MicVolume />
         <label className="mini-slider" title="Playback volume">
           <Volume2 size={16} aria-hidden />
           <input type="range" min={0} max={1.5} step={0.01} value={vol} aria-label="Master volume" onChange={(e) => { const v = Number(e.target.value); useSettings.getState().set({ masterVolume: v }); player.setVolume(v); }} />

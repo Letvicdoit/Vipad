@@ -3,6 +3,7 @@ import { Mic, RefreshCw } from 'lucide-react';
 import { Recorder } from '../../audio/recorder';
 import { useSettings } from '../../store/settings';
 import { describeMicError } from '../../store/recording';
+import { MicVolume } from '../MicVolume';
 
 /** Microphone chooser with device names, permission prompt and a live test meter. */
 export function MicPicker() {
@@ -54,6 +55,7 @@ export function MicPicker() {
         an.getFloatTimeDomainData(buf);
         let pk = 0;
         for (const v of buf) pk = Math.max(pk, Math.abs(v));
+        pk *= useSettings.getState().micVolume; // show the level that will be recorded
         setLevel((l) => Math.max(pk, l * 0.85));
         requestAnimationFrame(loop);
       };
@@ -95,6 +97,10 @@ export function MicPicker() {
           <div className="meter-h-fill" style={{ width: `${Math.max(0, Math.min(100, ((db + 60) / 60) * 100))}%` }} />
           <span>{testing ? (db <= -89 ? '-∞' : `${db.toFixed(0)} dB`) : 'idle'}</span>
         </div>
+      </div>
+      <div className="mic-test">
+        <span className="field-label">Microphone volume</span>
+        <MicVolume testId="mic-volume-setting" />
       </div>
       {err && <div className="alert" role="alert">{err}</div>}
     </div>

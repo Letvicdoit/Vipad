@@ -32,6 +32,8 @@ interface RecordingState {
 }
 
 export const LOWER_INPUT = 'Turn down the microphone or mixer level (on Windows: Sound settings → Input), not the volume in Vipad.';
+export const LOWER_VOLUME = 'Turn down the microphone volume in Vipad.';
+const micVolume = () => useSettings.getState().micVolume;
 
 let guard: RecordingGuard | null = null;
 let seq = 1;
@@ -84,12 +86,13 @@ export const useRecording = create<RecordingState>((set, get) => ({
         noiseSuppression: s.recordVoiceProcessing,
         autoGainControl: s.recordVoiceProcessing,
         stream: linkInput() ?? undefined,
+        volume: micVolume,
       });
     } catch (e) {
       // a remembered device may have been unplugged: fall back to the system default once
       if (s.micDeviceId && ((e as DOMException)?.name === 'OverconstrainedError' || (e as DOMException)?.name === 'NotFoundError')) {
         try {
-          await r.start({ channels: s.recordChannels, echoCancellation: s.recordVoiceProcessing, noiseSuppression: s.recordVoiceProcessing, autoGainControl: s.recordVoiceProcessing });
+          await r.start({ channels: s.recordChannels, echoCancellation: s.recordVoiceProcessing, noiseSuppression: s.recordVoiceProcessing, autoGainControl: s.recordVoiceProcessing, volume: micVolume });
           ed.toast('Selected microphone not found — using the system default', 'info');
         } catch (e2) {
           set({ status: 'idle', error: describeMicError(e2) });
@@ -189,7 +192,7 @@ export const useRecording = create<RecordingState>((set, get) => ({
       }
       if (useSettings.getState().autoSaveRecordings) saveToLibrary(Math.random().toString(36).slice(2, 10), name, audio).catch(() => undefined);
       st.toast(`Recorded ${formatTime(length(audio) / audio.sampleRate)}`, 'success');
-      if (r.overload > 0.0005) st.toast(`This take was recorded too loud, so ${r.overload < 0.01 ? 'parts' : `${Math.round(r.overload * 100)}%`} of it is distorted. ${LOWER_INPUT} Aim for peaks around −12 dB.`, 'error');
+      if (r.overload > 0.0005) st.toast(`This take was recorded too loud, so ${r.overload < 0.01 ? 'parts' : `${Math.round(r.overload * 100)}%`} of it is distorted. ${r.overloadAtInput ? LOWER_INPUT : LOWER_VOLUME} Aim for peaks around −12 dB.`, 'error');
     } finally {
       void guard?.done();
       guard = null;

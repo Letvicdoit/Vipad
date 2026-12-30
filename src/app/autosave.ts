@@ -91,7 +91,6 @@ export async function startAutosave(): Promise<void> {
   let restoredFiles = 0;
   let recovered = 0;
   try {
-    await R.purgeExpired();
     // 1) interrupted recordings
     for (const { meta, audio } of await R.recoverInterruptedRecordings()) {
       const name = `${meta.name} (recovered)`;
@@ -100,7 +99,7 @@ export async function startAutosave(): Promise<void> {
       recovered++;
     }
     // 2) files that were open when the app last closed
-    const open = (await R.allDocs()).filter((d) => !d.closedAt).sort((a, b) => a.order - b.order);
+    const open = (await R.openDocs()).sort((a, b) => a.order - b.order);
     for (const d of open) {
       if (useEditor.getState().docs.some((x) => x.id === d.id)) continue;
       // an empty tab that an interrupted recording was going into: the recovered take replaces it
@@ -123,6 +122,8 @@ export async function startAutosave(): Promise<void> {
   useAutosave.setState({ restored: true });
   if (recovered) ed.toast(`Recovered ${recovered} unfinished recording${recovered > 1 ? 's' : ''}. Nothing was lost.`, 'success');
   else if (restoredFiles) ed.toast(`Restored ${restoredFiles} file${restoredFiles > 1 ? 's' : ''} from your last session`, 'success');
+
+  void R.purgeExpired().catch((e) => console.warn('[vipad] could not clear old files', e));
 
   // watch editor docs
   let prevIds = new Set(useEditor.getState().docs.map((d) => d.id));

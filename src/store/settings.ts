@@ -8,6 +8,8 @@ export interface Settings {
   // recording
   micDeviceId: string;
   micLabel: string;
+  /** Volume of the microphone in recordings: 1 = as it arrives, 3 = three times louder. */
+  micVolume: number;
   masterVolume: number;
   showSidePanel: boolean;
   showMenuBar: boolean;
@@ -55,6 +57,7 @@ export const DEFAULT_SETTINGS: Settings = {
   multitrack: false,
   micDeviceId: '',
   micLabel: '',
+  micVolume: 1,
   masterVolume: 1,
   showSidePanel: true,
   showMenuBar: true,

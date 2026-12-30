@@ -13,7 +13,7 @@ import { ExportOptions, RateField, ChannelsField, FormatSelect, useFormats } fro
 import { openExportFolder } from '../../app/exportFolder';
 import { ExportFolderField } from '../ExportFolderField';
 import { useSettings } from '../../store/settings';
-import { allDocs, deleteDoc, StoredDoc, putDoc, RETENTION_MS } from '../../audio/recovery';
+import { listClosed, getDoc, deleteDoc, DocMeta, RETENTION_MS } from '../../audio/recovery';
 import { RotateCcw } from 'lucide-react';
 
 const close = () => useEditor.getState().setDialog(null);
@@ -114,11 +114,14 @@ export function ShortcutsDialog() {
 
 export function LibraryDialog() {
   const [items, setItems] = useState<LibraryItem[] | null>(null);
-  const [closed, setClosed] = useState<StoredDoc[]>([]);
+  const [closed, setClosed] = useState<DocMeta[]>([]);
+  const [older, setOlder] = useState(false); // still reading files saved before Vipad kept a list
+  const [opening, setOpening] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const refresh = () => {
-    listLibrary().then(setItems).catch((e) => setErr(String(e?.message ?? e)));
-    allDocs().then((d) => setClosed(d.filter((x) => x.closedAt).sort((a, b) => b.closedAt! - a.closedAt!))).catch(() => setClosed([]));
+    listLibrary((l, done) => { if (l.length || done) setItems(l); setOlder(!done); }).catch((e) => setErr(String(e?.message ?? e)));
+    const openIds = new Set(useEditor.getState().docs.map((d) => d.id));
+    listClosed((l) => setClosed(l.filter((d) => !openIds.has(d.id)))).catch(() => setClosed([]));
   };
   useEffect(() => { refresh(); }, []);
   return (
@@ -132,17 +135,21 @@ export function LibraryDialog() {
               <li key={d.id}>
                 <div className="lib-meta">
                   <strong>{d.name}</strong>
-                  <span>{formatTime(d.channels[0].length / d.sampleRate, false)} · closed {new Date(d.closedAt!).toLocaleString()}</span>
+                  <span>{formatTime(d.seconds, false)} · closed {new Date(d.closedAt!).toLocaleString()}</span>
                 </div>
-                <button className="btn btn-primary btn-sm" onClick={async () => {
-                  await putDoc({ ...d, closedAt: null });
+                <button className="btn btn-primary btn-sm" disabled={opening !== null} onClick={async () => {
+                  setOpening(d.id);
+                  const doc = await getDoc(d.id).catch(() => undefined);
+                  setOpening(null);
                   const st = useEditor.getState();
+                  if (!doc) return st.toast(`Could not open “${d.name}”`, 'error');
                   useSettings.getState().set({ multitrack: false });
-                  st.newDoc(d.name, { sampleRate: d.sampleRate, channels: d.channels }, { id: d.id, markers: d.markers, dirty: d.dirty });
-                  st.toast(`Restored “${d.name}”`, 'success');
+                  // autosave stores it as open again; until then it stays in this list, so it is never at risk
+                  st.newDoc(doc.name, { sampleRate: doc.sampleRate, channels: doc.channels }, { id: doc.id, markers: doc.markers, dirty: doc.dirty });
+                  st.toast(`Restored “${doc.name}”`, 'success');
                   close();
                 }}>
-                  <RotateCcw size={14} /> Restore
+                  <RotateCcw size={14} /> {opening === d.id ? 'Opening…' : 'Restore'}
                 </button>
                 <button className="icon-btn" aria-label={`Delete ${d.name} permanently`} onClick={async () => {
                   if (!confirm(`Permanently delete “${d.name}”? This cannot be undone.`)) return;
@@ -199,6 +206,7 @@ export function LibraryDialog() {
           ))}
         </ul>
       )}
+      {older && items !== null && <p className="muted">Reading older files…</p>}
     </Modal>
   );
 }

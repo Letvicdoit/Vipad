@@ -1,4 +1,5 @@
 import { AudioData, duration } from './buffer';
+import { deleteMeta, listMeta, putMeta } from './recovery';
 
 /** IndexedDB-backed local library so recordings survive reloads and crashes. */
 export interface LibraryItem {
@@ -52,13 +53,24 @@ export async function saveToLibrary(id: string, name: string, a: AudioData): Pro
   await tx('readwrite', (s) => s.put(item));
   const { channels: _c, ...meta } = item;
   void _c;
+  await putMeta('lib', meta).catch(() => undefined);
   return meta;
 }
 
-export async function listLibrary(): Promise<LibraryItem[]> {
-  const all = await tx<StoredItem[]>('readonly', (s) => s.getAll());
-  return all.map(({ channels: _c, ...m }) => (void _c, m)).sort((a, b) => b.updatedAt - a.updatedAt);
-}
+/** Saved files, newest first, without loading their audio. `show` can run more than once (see listMeta). */
+export const listLibrary = (show: (items: LibraryItem[], done: boolean) => void) =>
+  listMeta<LibraryItem>(
+    'lib',
+    () => tx<IDBValidKey[]>('readonly', (s) => s.getAllKeys()).then((k) => k.map(String)),
+    async (id) => {
+      const it = await tx<StoredItem | undefined>('readonly', (s) => s.get(id));
+      if (!it) return undefined;
+      const { channels: _c, ...m } = it;
+      void _c;
+      return m;
+    },
+    (items, done) => show([...items].sort((a, b) => b.updatedAt - a.updatedAt), done),
+  );
 
 export async function loadFromLibrary(id: string): Promise<AudioData | null> {
   const it = await tx<StoredItem | undefined>('readonly', (s) => s.get(id));
@@ -67,4 +79,5 @@ export async function loadFromLibrary(id: string): Promise<AudioData | null> {
 
 export async function deleteFromLibrary(id: string): Promise<void> {
   await tx('readwrite', (s) => s.delete(id));
+  await deleteMeta('lib', id).catch(() => undefined);
 }

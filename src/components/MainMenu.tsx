@@ -41,7 +41,7 @@ export function cycleFile(dir: 1 | -1) {
 export function useMenus(loadRecent: boolean): Record<string, Item[]> {
   const [recent, setRecent] = useState<LibraryItem[]>([]);
   useEffect(() => {
-    if (loadRecent) listLibrary().then((l) => setRecent(l.slice(0, 8))).catch(() => setRecent([]));
+    if (loadRecent) listLibrary((l) => setRecent(l.slice(0, 8))).catch(() => setRecent([]));
   }, [loadRecent]);
   const settings = useSettings();
   const doc = useEditor((s) => s.active());
