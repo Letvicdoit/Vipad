@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Mic, RefreshCw } from 'lucide-react';
 import { Recorder } from '../../audio/recorder';
+import { AutoLevel } from '../../audio/autoLevel';
 import { useSettings } from '../../store/settings';
 import { describeMicError } from '../../store/recording';
 import { MicVolume } from '../MicVolume';
@@ -49,13 +50,17 @@ export function MicPicker() {
       an.fftSize = 1024;
       ac.createMediaStreamSource(s).connect(an);
       const buf = new Float32Array(an.fftSize);
+      const auto = new AutoLevel(useSettings.getState().micVolume);
       setTesting(true);
       const loop = () => {
         if (ctx.current !== ac) return;
         an.getFloatTimeDomainData(buf);
         let pk = 0;
-        for (const v of buf) pk = Math.max(pk, Math.abs(v));
-        pk *= useSettings.getState().micVolume; // show the level that will be recorded
+        // show the level that will be recorded
+        const { micAutoVolume, micVolume } = useSettings.getState();
+        const heard = micAutoVolume ? auto.process([buf], ac.sampleRate)[0] : buf;
+        for (const v of heard) pk = Math.max(pk, Math.abs(v));
+        if (!micAutoVolume) pk *= micVolume;
         setLevel((l) => Math.max(pk, l * 0.85));
         requestAnimationFrame(loop);
       };

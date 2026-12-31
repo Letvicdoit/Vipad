@@ -34,6 +34,7 @@ interface RecordingState {
 export const LOWER_INPUT = 'Turn down the microphone or mixer level (on Windows: Sound settings → Input), not the volume in Vipad.';
 export const LOWER_VOLUME = 'Turn down the microphone volume in Vipad.';
 const micVolume = () => useSettings.getState().micVolume;
+const autoVolume = () => useSettings.getState().micAutoVolume;
 
 let guard: RecordingGuard | null = null;
 let seq = 1;
@@ -84,15 +85,17 @@ export const useRecording = create<RecordingState>((set, get) => ({
         channels: s.recordChannels,
         echoCancellation: s.recordVoiceProcessing,
         noiseSuppression: s.recordVoiceProcessing,
-        autoGainControl: s.recordVoiceProcessing,
+        // two automatic volumes would fight each other
+        autoGainControl: s.recordVoiceProcessing && !s.micAutoVolume,
         stream: linkInput() ?? undefined,
         volume: micVolume,
+        autoVolume,
       });
     } catch (e) {
       // a remembered device may have been unplugged: fall back to the system default once
       if (s.micDeviceId && ((e as DOMException)?.name === 'OverconstrainedError' || (e as DOMException)?.name === 'NotFoundError')) {
         try {
-          await r.start({ channels: s.recordChannels, echoCancellation: s.recordVoiceProcessing, noiseSuppression: s.recordVoiceProcessing, autoGainControl: s.recordVoiceProcessing, volume: micVolume });
+          await r.start({ channels: s.recordChannels, echoCancellation: s.recordVoiceProcessing, noiseSuppression: s.recordVoiceProcessing, autoGainControl: s.recordVoiceProcessing && !s.micAutoVolume, volume: micVolume, autoVolume });
           ed.toast('Selected microphone not found — using the system default', 'info');
         } catch (e2) {
           set({ status: 'idle', error: describeMicError(e2) });

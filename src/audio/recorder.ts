@@ -1,4 +1,5 @@
 import { AudioData } from './buffer';
+import { AutoLevel } from './autoLevel';
 
 export interface RecorderOptions {
   deviceId?: string;
@@ -10,6 +11,8 @@ export interface RecorderOptions {
   stream?: MediaStream;
   /** Microphone volume (1 = unchanged). Read for every block, so it can be moved while recording. */
   volume?: () => number;
+  /** Let Vipad manage the volume, starting from `volume`. Also read for every block. */
+  autoVolume?: () => boolean;
 }
 
 /** Scale a block, gliding from the previous volume so moving the slider does not click. */
@@ -66,6 +69,8 @@ export class Recorder {
   /** True when the sound reached Vipad already distorted, false when only Vipad's microphone volume pushed it over. */
   overloadAtInput = false;
   numCh: number = 2;
+  /** Microphone volume in use right now (1 = unchanged). */
+  volumeNow = 1;
   /** Per-channel instantaneous input level (0..1) for meters. */
   levels: number[] = [0, 0];
   /** Live waveform: per channel, interleaved [min,max] per PEAK_BLOCK frames. */
@@ -136,14 +141,25 @@ export class Recorder {
     this.levels = Array(this.numCh).fill(0);
 
     let volume = opts.volume?.() ?? 1;
+    let auto: AutoLevel | null = null;
+    this.volumeNow = volume;
     const onData = (raw: Float32Array[]) => {
       // turning the volume down cannot repair sound that arrived distorted, so that is checked first
       let rawPk = 0;
       for (const c of raw) for (let i = 0; i < c.length; i++) rawPk = Math.max(rawPk, Math.abs(c[i]));
       const rawFlat = rawPk >= CLIP_LEVEL ? Math.max(...raw.map(countClipped)) : 0;
-      const next = opts.volume?.() ?? 1;
-      const chs = applyVolume(raw, volume, next);
-      volume = next;
+      let chs: Float32Array[];
+      if (opts.autoVolume?.()) {
+        auto ??= new AutoLevel(volume);
+        chs = auto.process(raw, this.sampleRate);
+        volume = auto.volume;
+      } else {
+        auto = null;
+        const next = opts.volume?.() ?? 1;
+        chs = applyVolume(raw, volume, next);
+        volume = next;
+      }
+      this.volumeNow = volume;
       let pk = 0;
       for (let ch = 0; ch < this.numCh; ch++) {
         const c = chs[Math.min(ch, chs.length - 1)];

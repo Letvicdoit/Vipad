@@ -63,3 +63,15 @@ test('the top bar fits on a 320 px phone, with undo and redo visible', async ({ 
   const right = await page.evaluate(() => document.querySelector('.topbar-actions')!.lastElementChild!.getBoundingClientRect().right);
   expect(right).toBeLessThanOrEqual(320);
 });
+
+test('opening a window does not select a field, so the phone keyboard stays closed', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'computers keep selecting the first field');
+  await openApp(page);
+  await page.getByTestId('empty-generate').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toBeFocused();
+  await expect(page.getByTestId('generate-insert')).toBeInViewport();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+});

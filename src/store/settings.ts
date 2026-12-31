@@ -10,6 +10,8 @@ export interface Settings {
   micLabel: string;
   /** Volume of the microphone in recordings: 1 = as it arrives, 3 = three times louder. */
   micVolume: number;
+  /** Vipad turns the microphone down when it is too loud and up when it is too quiet. */
+  micAutoVolume: boolean;
   masterVolume: number;
   showSidePanel: boolean;
   showMenuBar: boolean;
@@ -58,6 +60,7 @@ export const DEFAULT_SETTINGS: Settings = {
   micDeviceId: '',
   micLabel: '',
   micVolume: 1,
+  micAutoVolume: false,
   masterVolume: 1,
   showSidePanel: true,
   showMenuBar: true,

@@ -63,3 +63,44 @@ test('sound that arrives distorted is still reported when the volume is turned d
   await page.getByTestId('tp-record').click();
   await expect(page.getByTestId('overload')).toContainText('mixer level');
 });
+
+/** Speech-like bursts whose loudness the test can change while recording. */
+const talkingMic = (page: Page, amp: number) => page.addInitScript((a) => {
+  navigator.mediaDevices.getUserMedia = async () => {
+    const ctx = new AudioContext(), osc = ctx.createOscillator(), g = ctx.createGain(), dest = ctx.createMediaStreamDestination();
+    osc.frequency.value = 180; osc.connect(g).connect(dest); osc.start(); await ctx.resume();
+    (window as any).__talk = a;
+    setInterval(() => g.gain.setTargetAtTime(Date.now() % 600 < 380 ? (window as any).__talk : 0, ctx.currentTime, 0.01), 20);
+    return dest.stream;
+  };
+}, amp);
+const volume = (page: Page) => page.evaluate(() => (window as any).__vipadRec.getState().recorder?.volumeNow ?? 1);
+
+test('automatic volume raises a quiet voice, lowers a loud one and never distorts', async ({ page }) => {
+  await talkingMic(page, 0.04);
+  await openApp(page);
+  await page.getByTestId('mic-volume-auto').click();
+  await expect(page.getByTestId('mic-volume-auto')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('tp-record').click();
+  await expect.poll(() => volume(page), { timeout: 15_000 }).toBeGreaterThan(2.5);
+  await expect.poll(async () => Number(await page.getByTestId('mic-volume').inputValue())).toBeGreaterThan(2);
+  await page.evaluate(() => { (window as any).__talk = 0.9; });
+  await expect.poll(() => volume(page), { timeout: 15_000 }).toBeLessThan(0.6);
+  await expect(page.getByTestId('overload')).toHaveCount(0);
+  await page.getByTestId('tp-stop').click();
+  await expect(page.getByTestId('tp-record')).toBeVisible();
+  expect((await docInfo(page))!.peak).toBeLessThan(0.75);
+});
+
+test('moving the slider takes over from automatic volume, and the choice is remembered', async ({ page }) => {
+  await talkingMic(page, 0.2);
+  await openApp(page);
+  await page.getByTestId('mic-volume-auto').click();
+  await page.reload();
+  await expect(page.getByTestId('mic-volume-auto')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('tp-record').click();
+  await expect(page.getByTestId('live-recording')).toBeVisible();
+  await page.getByTestId('mic-volume').fill('0.5');
+  await expect(page.getByTestId('mic-volume-auto')).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(() => volume(page)).toBe(0.5);
+});

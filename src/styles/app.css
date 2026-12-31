@@ -161,6 +161,11 @@ body { background: var(--bg); }
 .mini-slider, .mini-select { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 .mini-slider input { width: 84px; accent-color: var(--lime); }
 .mic-volume-pct { width: 36px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.mic-volume-row { display: flex; align-items: center; gap: 4px; }
+.mic-auto { height: 26px; padding: 0 9px; border: 1px solid var(--border); border-radius: 13px; background: var(--surface-3); color: var(--text-2); font-size: 12px; }
+.tp-mix .mic-auto { padding: 0 6px; font-size: 11px; }
+.mic-auto.on { background: var(--lime); border-color: var(--lime); color: #0b0b0b; font-weight: 600; }
+.mic-picker .mic-volume-row { flex: 1; }
 .mic-test .field-label { white-space: nowrap; }
 .mic-picker .mic-volume { flex: 1; }
 .mic-picker .mic-volume input { flex: 1; width: auto; min-width: 0; }
@@ -490,7 +495,8 @@ kbd { font-family: var(--font-mono); font-size: 11.5px; background: var(--surfac
 
 @media (min-width: 761px) and (max-width: 1440px) { .tp-sel .time-field:last-child { display: none; } }
 /* keep the transport on one row beside the microphone volume */
-@media (min-width: 1281px) and (max-width: 1400px) { .db-meter { width: 150px; } .tp-mix .mini-slider input { width: 52px; } .tp-mix .mic-volume-pct { display: none; } }
+@media (min-width: 1281px) and (max-width: 1400px) { .db-meter { width: 126px; } .tp-mix .mini-slider input { width: 46px; } }
+@media (min-width: 1281px) and (max-width: 1440px) { .tp-mix .mic-volume-pct { display: none; } }
 @media (min-width: 1101px) and (max-width: 1180px) { .tp-mix .mini-slider:not(.mic-volume) { display: none; } }
 @media (min-width: 761px) and (max-width: 1100px) {
   .transport { flex-wrap: wrap; justify-content: center; row-gap: 8px; }
